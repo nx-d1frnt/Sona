@@ -53,6 +53,10 @@ internal object KeyDetector {
     private const val MIN_HZ = 65.41 // C2: include bassline root notes
     private const val BASS_CEILING_HZ = 261.63 // C4: emphasize bass/root region
     private const val MAX_HZ = 2_100.0
+    private const val PROMINENCE_RADIUS = 8
+    private const val PROMINENCE_RATIO = 2.0
+    private const val BASS_PROMINENCE_RADIUS = 3
+    private const val BASS_PROMINENCE_RATIO = 1.35
 
     private val MAJOR = doubleArrayOf(5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0)
     private val MINOR = doubleArrayOf(5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 4.0, 1.5)
@@ -92,11 +96,13 @@ internal object KeyDetector {
         val binHz = window.sampleRate.toDouble() / FFT_SIZE
         val firstBin = (MIN_HZ / binHz).toInt().coerceAtLeast(2)
         val lastBin = (MAX_HZ / binHz).toInt().coerceAtMost(FFT_SIZE / 2 - 2)
+        val bassBin = (BASS_CEILING_HZ / binHz).toInt()
         val maxPeaks = lastBin - firstBin + 1
         if (maxPeaks <= 0) return
         val real = DoubleArray(FFT_SIZE)
         val imaginary = DoubleArray(FFT_SIZE)
         val magnitudes = DoubleArray(lastBin + 2)
+        val prefixSum = DoubleArray(lastBin + 3)
         val midiScratch = DoubleArray(maxPeaks)
         val weightScratch = DoubleArray(maxPeaks)
         var offset = 0
@@ -112,7 +118,11 @@ internal object KeyDetector {
             if (energy / FFT_SIZE < 1e-6) continue // Skip silence
             Fft.transform(real, imaginary)
             for (bin in (firstBin - 1)..(lastBin + 1)) {
-                magnitudes[bin] = ln(1.0 + sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin]))
+                magnitudes[bin] = sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin])
+            }
+            prefixSum[firstBin] = 0.0
+            for (bin in firstBin..lastBin) {
+                prefixSum[bin + 1] = prefixSum[bin] + magnitudes[bin]
             }
             var count = 0
             for (bin in firstBin..lastBin) {
@@ -122,6 +132,12 @@ internal object KeyDetector {
                 val next = magnitudes[bin + 1]
                 // Only retain strict spectral peaks (local maxima) to reject broadband noise and plateaus
                 if (mag <= prev || mag <= next) continue
+                val radius = if (bin < bassBin) BASS_PROMINENCE_RADIUS else PROMINENCE_RADIUS
+                val ratio = if (bin < bassBin) BASS_PROMINENCE_RATIO else PROMINENCE_RATIO
+                val lo = maxOf(firstBin, bin - radius)
+                val hi = minOf(lastBin, bin + radius)
+                val localMean = (prefixSum[hi + 1] - prefixSum[lo]) / (hi - lo + 1)
+                if (mag < localMean * ratio) continue
                 // Parabolic peak interpolation refines sub-bin frequency and enables tuning estimation
                 val denom = prev - 2.0 * mag + next
                 val delta = if (abs(denom) > 1e-9) (0.5 * (prev - next) / denom).coerceIn(-0.5, 0.5) else 0.0

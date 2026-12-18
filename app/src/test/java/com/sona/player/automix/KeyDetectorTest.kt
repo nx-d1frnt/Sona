@@ -140,4 +140,23 @@ class KeyDetectorTest {
         assertNotNull(key)
         assertEquals(8, key!!.camelotNumber)
     }
+
+    @Test
+    fun detectsCMinorUnderHeavyBroadbandNoise() {
+        val rate = 16_000
+        val samples = FloatArray(12 * rate)
+        val rng = java.util.Random(42)
+        for (i in samples.indices) {
+            samples[i] = ((rng.nextDouble() * 2.0 - 1.0) * 0.25).toFloat()
+        }
+        for (note in intArrayOf(36, 51, 55, 60, 53, 58)) {
+            val freq = 440.0 * 2.0.pow((note - 69) / 12.0)
+            for (i in samples.indices) samples[i] += (0.08 * sin(2 * PI * freq * i / rate)).toFloat()
+        }
+        val session = KeyDetector.Session()
+        session.addWindow(AudioWindow(0L, samples, rate))
+        val key = session.estimate()
+        assertNotNull(key)
+        assertEquals("5A", key!!.camelotLabel)
+    }
 }

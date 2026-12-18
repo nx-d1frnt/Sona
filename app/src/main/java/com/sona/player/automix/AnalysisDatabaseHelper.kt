@@ -22,7 +22,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_automix_analysis.db"
-        private const val DATABASE_VERSION = 7
+        private const val DATABASE_VERSION = 8
 
         private const val TABLE_NAME = "track_analysis"
         private const val COL_SONG_ID = "song_id"
@@ -113,6 +113,10 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             // v7: compact binary vocal section storage + failed-track marker.
             db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_VOCALS_BLOB BLOB")
             db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_ANALYSIS_FAILED INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 8) {
+            // v8: linear-magnitude spectral prominence key detection.
+            db.execSQL("UPDATE $TABLE_NAME SET $COL_KEY_ANALYZED = 0, $COL_KEY_INDEX = -1, $COL_KEY_CONFIDENCE = 0")
         }
     }
 
