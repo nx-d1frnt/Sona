@@ -62,6 +62,15 @@ class MusicPlayerManager(private val context: Context) {
         engine.updateActivePlaylistConfig(playlistId, config)
     }
 
+    fun previewTransition(
+        fromSong: Song,
+        toSong: Song,
+        override: com.sona.player.automix.CustomTransitionOverride,
+        playlistMode: com.sona.player.automix.AutomixMode? = null
+    ) = engine.previewTransition(fromSong, toSong, override, playlistMode)
+
+    fun stopTransitionPreview() = engine.stopTransitionPreview()
+
     fun togglePlayPause() = engine.togglePlayPause()
 
     fun seekTo(positionMs: Long) = engine.seekTo(positionMs)

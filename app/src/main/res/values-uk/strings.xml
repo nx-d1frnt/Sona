@@ -296,4 +296,20 @@
     <string name="transition_mix_out_label">Точка виходу: %1$s</string>
     <string name="transition_cue_in_label">Точка входу: %1$s</string>
     <string name="action_reset">Скинути</string>
+    <string name="transition_presets_label">Пресети</string>
+    <string name="transition_bars_format">%1$d такт.</string>
+    <string name="transition_volume_cues_label">Гучність і мітки</string>
+    <string name="transition_custom_label">Власний</string>
+    <string name="transition_preview_play">Прослухати перехід</string>
+    <string name="transition_preview_stop">Зупинити попередній перегляд</string>
+    <string name="transition_drag_hint">Потягніть доріжки для налаштування</string>
+    <string name="transition_draw_curve_hint">Малюйте криву у вікні переходу</string>
+    <string name="studio_mode_align">Зсув</string>
+    <string name="studio_mode_volume">Гучність</string>
+    <string name="studio_mode_filter">Фільтр</string>
+    <string name="studio_mode_bass">Бас</string>
+    <string name="curve_preset_chop">Чоп</string>
+    <string name="curve_preset_swap">Свап</string>
+    <string name="curve_preset_fade">Фейд</string>
+    <string name="curve_clear">Очистити</string>
 </resources>

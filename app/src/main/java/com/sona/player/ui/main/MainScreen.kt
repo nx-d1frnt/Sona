@@ -668,7 +668,12 @@ fun MainScreen(
                         },
                         onReorderPlaylistTrack = { playlist, fromIndex, toIndex ->
                             viewModel.reorderPlaylistTrack(playlist, fromIndex, toIndex)
-                        }
+                        },
+                        currentPositionMs = playerState.currentPositionMs,
+                        onPreviewTransition = { from, to, override, mode ->
+                            viewModel.previewTransition(from, to, override, mode)
+                        },
+                        onStopTransitionPreview = { viewModel.stopTransitionPreview() }
                     )
                 }
                 MainNavTab.ARTISTS_ALBUMS -> {

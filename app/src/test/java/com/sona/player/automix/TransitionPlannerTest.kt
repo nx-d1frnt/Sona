@@ -369,4 +369,28 @@ class TransitionPlannerTest {
         assertFalse(matchingFilter.copy(energy = com.sona.player.data.model.EnergyFilter.LOW).matches(analysis))
         assertFalse(matchingFilter.copy(camelotKey = "12B").matches(analysis))
     }
+
+    @Test fun customTransitionCurvesEvaluateAndRoundTripSerialize() {
+        val (chopOut, chopIn) = CustomTransitionCurves.stutterChop(4)
+        val curves = CustomTransitionCurves(
+            outVolume = chopOut,
+            inVolume = chopIn,
+            outFilter = listOf(CurvePoint(0f, 0.5f), CurvePoint(1f, 0.1f)),
+            outBass = listOf(CurvePoint(0f, 1f), CurvePoint(1f, 0f))
+        )
+        assertEquals(1f, curves.evalOutVolume(0.02f)!!, 0.01f)
+        assertEquals(0f, curves.evalInVolume(0.02f)!!, 0.01f)
+        assertEquals(0f, curves.evalOutVolume(0.18f)!!, 0.01f)
+        assertEquals(1f, curves.evalInVolume(0.18f)!!, 0.01f)
+        assertEquals(0.3f, curves.evalOutFilter(0.5f)!!, 0.01f)
+        assertEquals(0.5f, curves.evalOutBass(0.5f)!!, 0.01f)
+
+        val serialized = curves.serialize()
+        assertNotNull(serialized)
+        val restored = CustomTransitionCurves.deserialize(serialized)
+        assertNotNull(restored)
+        assertEquals(curves.evalOutVolume(0.18f)!!, restored!!.evalOutVolume(0.18f)!!, 0.01f)
+        assertEquals(curves.evalOutFilter(0.5f)!!, restored.evalOutFilter(0.5f)!!, 0.01f)
+        assertEquals(curves.evalOutBass(0.5f)!!, restored.evalOutBass(0.5f)!!, 0.01f)
+    }
 }

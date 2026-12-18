@@ -123,7 +123,10 @@ fun PlaylistsTabScreen(
     },
     onUpdatePlaylistAutomixSettings: (Playlist, AutomixMode?, Int?) -> Unit = { _, _, _ -> },
     onSavePlaylistTransition: (Playlist, CustomTransitionOverride) -> Unit = { _, _ -> },
-    onReorderPlaylistTrack: (Playlist, Int, Int) -> Unit = { _, _, _ -> }
+    onReorderPlaylistTrack: (Playlist, Int, Int) -> Unit = { _, _, _ -> },
+    currentPositionMs: Long = 0L,
+    onPreviewTransition: (Song, Song, CustomTransitionOverride, AutomixMode?) -> Unit = { _, _, _, _ -> },
+    onStopTransitionPreview: () -> Unit = {}
 ) {
     when (currentView) {
         is PlaylistViewTarget.Root -> {
@@ -253,12 +256,20 @@ fun PlaylistsTabScreen(
 
             editingPair?.let { (fromSong, toSong) ->
                 val key = SavedTransition.key(fromSong.id, toSong.id)
-                CustomTransitionEditorDialog(
+                val isPreviewingPair = isPlaying && (currentPlayingSongId == fromSong.id || currentPlayingSongId == toSong.id)
+                CustomTransitionStudioDialog(
                     fromSong = fromSong,
                     toSong = toSong,
                     fromAnalysis = analysisProvider(fromSong.id),
                     toAnalysis = analysisProvider(toSong.id),
                     existingOverride = currentView.customTransitions[key],
+                    isPreviewPlaying = isPreviewingPair,
+                    previewPositionMs = currentPositionMs,
+                    previewSongId = currentPlayingSongId,
+                    onPreviewToggle = { override ->
+                        onPreviewTransition(fromSong, toSong, override, playlist.parsedAutomixMode)
+                    },
+                    onStopPreview = onStopTransitionPreview,
                     onSave = { override -> onSavePlaylistTransition(playlist, override) },
                     onReset = {
                         onSavePlaylistTransition(

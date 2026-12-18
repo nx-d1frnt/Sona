@@ -113,6 +113,42 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         if (safe < 0.999f) isDspActive = true
     }
 
+    /** Overrides bass-cut and/or filter sweeps from user-drawn transition automation curves. */
+    fun applyCustomCurveOverrides(bass: Float?, filter: Float?) {
+        if (bass != null && bass.isFinite()) {
+            val cut = ((1f - bass.coerceIn(0f, 1f)) * 0.96f)
+            targetBassCut = cut
+            if (cut > 0.01f) isDspActive = true
+        }
+        if (filter != null && filter.isFinite()) {
+            val f = filter.coerceIn(0f, 1f)
+            when {
+                f < 0.45f -> {
+                    val norm = f / 0.45f
+                    targetLpfCutoffHz = (220f * (20000f / 220f).pow(norm)).coerceIn(220f, 20000f)
+                    targetLpfQ = 1.15f
+                    targetHighPassMix = 0f
+                    targetHpfQ = 0.7071f
+                    isDspActive = true
+                }
+                f > 0.55f -> {
+                    val norm = (f - 0.55f) / 0.45f
+                    targetHighPassMix = (norm * 0.90f).coerceIn(0f, 0.90f)
+                    targetHpfQ = 1.15f
+                    targetLpfCutoffHz = 20000f
+                    targetLpfQ = 0.7071f
+                    isDspActive = true
+                }
+                else -> {
+                    targetLpfCutoffHz = 20000f
+                    targetLpfQ = 0.7071f
+                    targetHighPassMix = 0f
+                    targetHpfQ = 0.7071f
+                }
+            }
+        }
+    }
+
     private var currentBassCut: Float = 0f
     private var currentLpfCutoffHz: Float = 20000f
     private var currentLpfQ: Float = 0.7071f

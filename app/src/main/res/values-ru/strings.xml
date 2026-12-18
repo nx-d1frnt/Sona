@@ -296,4 +296,20 @@
     <string name="transition_mix_out_label">Точка выхода: %1$s</string>
     <string name="transition_cue_in_label">Точка входа: %1$s</string>
     <string name="action_reset">Сброс</string>
+    <string name="transition_presets_label">Пресеты</string>
+    <string name="transition_bars_format">%1$d такт.</string>
+    <string name="transition_volume_cues_label">Громкость и метки</string>
+    <string name="transition_custom_label">Свой</string>
+    <string name="transition_preview_play">Прослушать переход</string>
+    <string name="transition_preview_stop">Остановить предпросмотр</string>
+    <string name="transition_drag_hint">Потяните дорожки для настройки</string>
+    <string name="transition_draw_curve_hint">Рисуйте кривую в окне перехода</string>
+    <string name="studio_mode_align">Сдвиг</string>
+    <string name="studio_mode_volume">Громкость</string>
+    <string name="studio_mode_filter">Фильтр</string>
+    <string name="studio_mode_bass">Бас</string>
+    <string name="curve_preset_chop">Чоп</string>
+    <string name="curve_preset_swap">Свап</string>
+    <string name="curve_preset_fade">Фейд</string>
+    <string name="curve_clear">Очистить</string>
 </resources>

@@ -854,6 +854,13 @@ class MainViewModel(
 
     // Transport controls
     fun togglePlayPause() = playerManager.togglePlayPause()
+    fun previewTransition(
+        fromSong: Song,
+        toSong: Song,
+        override: CustomTransitionOverride,
+        playlistMode: AutomixMode? = null
+    ) = playerManager.previewTransition(fromSong, toSong, override, playlistMode)
+    fun stopTransitionPreview() = playerManager.stopTransitionPreview()
     fun skipToNext() = playerManager.skipToNext()
     fun skipToPrevious() = playerManager.skipToPrevious()
     fun seekTo(positionMs: Long) = playerManager.seekTo(positionMs)

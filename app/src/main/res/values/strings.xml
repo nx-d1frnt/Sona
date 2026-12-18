@@ -372,4 +372,20 @@
     <string name="transition_mix_out_label">Mix-Out Point: %1$s</string>
     <string name="transition_cue_in_label">Cue-In Point: %1$s</string>
     <string name="action_reset">Reset</string>
+    <string name="transition_presets_label">Presets</string>
+    <string name="transition_bars_format">%1$d bars</string>
+    <string name="transition_volume_cues_label">Volume &amp; Cues</string>
+    <string name="transition_custom_label">Custom</string>
+    <string name="transition_preview_play">Preview transition</string>
+    <string name="transition_preview_stop">Stop preview</string>
+    <string name="transition_drag_hint">Drag waveforms to align</string>
+    <string name="transition_draw_curve_hint">Draw curve on overlap window</string>
+    <string name="studio_mode_align">Align</string>
+    <string name="studio_mode_volume">Volume</string>
+    <string name="studio_mode_filter">Filter</string>
+    <string name="studio_mode_bass">Bass</string>
+    <string name="curve_preset_chop">Chop</string>
+    <string name="curve_preset_swap">Swap</string>
+    <string name="curve_preset_fade">Fade</string>
+    <string name="curve_clear">Clear</string>
 </resources>

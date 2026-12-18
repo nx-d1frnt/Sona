@@ -549,6 +549,39 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         }
     }
 
+    fun previewTransition(
+        fromSong: Song,
+        toSong: Song,
+        override: CustomTransitionOverride,
+        playlistMode: AutomixMode? = null
+    ) {
+        val previewMode = playlistMode?.takeIf { it != AutomixMode.OFF } ?: AutomixMode.AUTO_DJ
+        val config = PlaylistPlaybackConfig(
+            playlistId = null,
+            automixModeOverride = previewMode,
+            customTransitions = mapOf(SavedTransition.key(fromSong.id, toSong.id) to override)
+        )
+        playQueue(listOf(fromSong, toSong), 0, config)
+        val fromAnalysis = analysisEngine.getCached(fromSong.id)
+        val toAnalysis = analysisEngine.getCached(toSong.id)
+        val mixOutMs = override.mixOutMs
+            ?: if (fromAnalysis != null && toAnalysis != null) {
+                TransitionPlanner.plan(fromAnalysis, toAnalysis, previewMode, preferences = preferences, override = override).mixOutMs
+            } else {
+                (fromSong.durationMs - 12_000L).coerceAtLeast((fromSong.durationMs * 0.78f).toLong())
+            }
+        val seekTarget = (mixOutMs - 3000L).coerceAtLeast(0L)
+        activeDeck.seekTo(seekTarget)
+        listeningGuard.onManualSeek()
+        lastManualSeekTimeMs = 0L
+    }
+
+    fun stopTransitionPreview() {
+        cancelActiveCrossfade()
+        cancelTempoGlide()
+        pauseInternal()
+    }
+
     fun togglePlayPause() {
         if (activeDeck.isPlaying) {
             pauseInternal()
@@ -1681,7 +1714,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
             // Progress follows the wall clock, so main-thread jitter and delay() overshoot don't
             // stretch the fade. Time spent waiting on a buffering incoming deck is excluded.
-            val stepMs = 50L
+            val customCurves = customOverride?.curves?.takeIf { !it.isEmpty }
+            val stepMs = if (customCurves != null) 25L else 50L
             var hasSwappedActiveDeck = false
             var elapsedMs = 0L
             var lastTickMs = android.os.SystemClock.elapsedRealtime()
@@ -1727,8 +1761,14 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 // EQ and crossfade envelopes run sample-accurately in DSP without Sonic flushes.
                 outgoingEq.updateOutgoingEq(t, selectedTool, plan.vocalDuckingActive, vocalDuckAmount = outVocalDuck)
                 incomingEq.updateIncomingEq(t, selectedTool, vocalDuckAmount = inVocalDuck)
+                if (customCurves != null) {
+                    outgoingEq.applyCustomCurveOverrides(customCurves.evalOutBass(t), customCurves.evalOutFilter(t))
+                    incomingEq.applyCustomCurveOverrides(customCurves.evalInBass(t), customCurves.evalInFilter(t))
+                }
 
-                val (outGain, inGain) = TransitionEnvelopes.gains(selectedTool, t, plan.handoffFraction)
+                val (defaultOutGain, defaultInGain) = TransitionEnvelopes.gains(selectedTool, t, plan.handoffFraction)
+                val outGain = customCurves?.evalOutVolume(t) ?: defaultOutGain
+                val inGain = customCurves?.evalInVolume(t) ?: defaultInGain
 
                 if (outgoingDeck.isPlaying) {
                     outgoingEq.setCrossfadeGain(outGain)

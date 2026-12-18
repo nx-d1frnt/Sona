@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.sona.player.automix.AutomixTransitionTool
+import com.sona.player.automix.CustomTransitionCurves
 import com.sona.player.automix.CustomTransitionOverride
 import com.sona.player.automix.SavedTransition
 import com.sona.player.data.model.Playlist
@@ -17,7 +18,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_user_library.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
 
         // Favorites table
         private const val TABLE_FAVORITES = "favorites"
@@ -50,6 +51,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_PTR_DURATION_MS = "duration_ms"
         private const val COL_PTR_MIX_OUT_MS = "mix_out_ms"
         private const val COL_PTR_CUE_IN_MS = "cue_in_ms"
+        private const val COL_PTR_CURVES_DATA = "curves_data"
 
         // Play stats table
         private const val TABLE_PLAY_STATS = "play_stats"
@@ -101,6 +103,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 $COL_PTR_DURATION_MS INTEGER DEFAULT NULL,
                 $COL_PTR_MIX_OUT_MS INTEGER DEFAULT NULL,
                 $COL_PTR_CUE_IN_MS INTEGER DEFAULT NULL,
+                $COL_PTR_CURVES_DATA TEXT DEFAULT NULL,
                 PRIMARY KEY ($COL_PTR_PLAYLIST_ID, $COL_PTR_FROM_SONG_ID, $COL_PTR_TO_SONG_ID),
                 FOREIGN KEY ($COL_PTR_PLAYLIST_ID) REFERENCES $TABLE_PLAYLISTS($COL_PLAYLIST_ID) ON DELETE CASCADE
             );
@@ -154,6 +157,9 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 );
                 """.trimIndent()
             )
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRANSITIONS ADD COLUMN $COL_PTR_CURVES_DATA TEXT DEFAULT NULL")
         }
     }
 
@@ -399,7 +405,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         db.query(
             TABLE_PLAYLIST_TRANSITIONS,
-            arrayOf(COL_PTR_FROM_SONG_ID, COL_PTR_TO_SONG_ID, COL_PTR_TOOL, COL_PTR_DURATION_MS, COL_PTR_MIX_OUT_MS, COL_PTR_CUE_IN_MS),
+            arrayOf(COL_PTR_FROM_SONG_ID, COL_PTR_TO_SONG_ID, COL_PTR_TOOL, COL_PTR_DURATION_MS, COL_PTR_MIX_OUT_MS, COL_PTR_CUE_IN_MS, COL_PTR_CURVES_DATA),
             "$COL_PTR_PLAYLIST_ID = ?",
             arrayOf(playlistId.toString()),
             null,
@@ -412,6 +418,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             val durCol = cursor.getColumnIndexOrThrow(COL_PTR_DURATION_MS)
             val outCol = cursor.getColumnIndexOrThrow(COL_PTR_MIX_OUT_MS)
             val cueCol = cursor.getColumnIndexOrThrow(COL_PTR_CUE_IN_MS)
+            val curvesCol = cursor.getColumnIndexOrThrow(COL_PTR_CURVES_DATA)
             while (cursor.moveToNext()) {
                 val fromId = cursor.getLong(fromCol)
                 val toId = cursor.getLong(toCol)
@@ -421,7 +428,8 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 val durationMs = if (!cursor.isNull(durCol)) cursor.getLong(durCol) else null
                 val mixOutMs = if (!cursor.isNull(outCol)) cursor.getLong(outCol) else null
                 val cueInMs = if (!cursor.isNull(cueCol)) cursor.getLong(cueCol) else null
-                val override = CustomTransitionOverride(fromId, toId, tool, durationMs, mixOutMs, cueInMs)
+                val curves = if (!cursor.isNull(curvesCol)) CustomTransitionCurves.deserialize(cursor.getString(curvesCol)) else null
+                val override = CustomTransitionOverride(fromId, toId, tool, durationMs, mixOutMs, cueInMs, curves)
                 if (!override.isEmpty) {
                     result[SavedTransition.key(fromId, toId)] = override
                 }
@@ -443,6 +451,8 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             if (override.durationMs != null) put(COL_PTR_DURATION_MS, override.durationMs) else putNull(COL_PTR_DURATION_MS)
             if (override.mixOutMs != null) put(COL_PTR_MIX_OUT_MS, override.mixOutMs) else putNull(COL_PTR_MIX_OUT_MS)
             if (override.cueInMs != null) put(COL_PTR_CUE_IN_MS, override.cueInMs) else putNull(COL_PTR_CUE_IN_MS)
+            val serializedCurves = override.curves?.serialize()
+            if (serializedCurves != null) put(COL_PTR_CURVES_DATA, serializedCurves) else putNull(COL_PTR_CURVES_DATA)
         }
         return db.insertWithOnConflict(TABLE_PLAYLIST_TRANSITIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L
     }
