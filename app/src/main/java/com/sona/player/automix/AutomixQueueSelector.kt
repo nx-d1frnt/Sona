@@ -29,7 +29,9 @@ object AutomixQueueSelector {
         analysisProvider: (Long) -> TrackAnalysis?,
         mode: AutomixMode = AutomixMode.AUTO_DJ,
         entryPositionMs: Long = 0L,
-        canSelectCandidate: (Int) -> Boolean = { true }
+        canSelectCandidate: (Int) -> Boolean = { true },
+        preferences: AutomixPreferences = AutomixPreferences(),
+        session: SmartShuffleSession = SmartShuffleSession()
     ): MatchResult? {
         if (currentIndex < 0 || currentIndex + 1 >= queue.size) return null
 
@@ -37,6 +39,12 @@ object AutomixQueueSelector {
         for (i in (currentIndex - 2).coerceAtLeast(0)..currentIndex) {
             normalizeArtist(queue.getOrNull(i)?.artist)?.let { recentArtists.add(it) }
         }
+        val recentAlbums = HashSet<String>(2)
+        for (i in (currentIndex - 1).coerceAtLeast(0)..currentIndex) {
+            normalizeAlbum(queue.getOrNull(i)?.album)?.let { recentAlbums.add(it) }
+        }
+        val recentRecordings = (maxOf(0, currentIndex - 7)..currentIndex)
+            .mapNotNull { recordingKey(queue[it]) }.toHashSet()
         val currentArtist = normalizeArtist(currentSong.artist)
         val currentBpm = localBpm(currentAnalysis, currentAnalysis.mixOutMs)
 
@@ -49,21 +57,36 @@ object AutomixQueueSelector {
         )
 
         val candidates = ArrayList<ScoredCandidate>()
-        // Inspect upcoming unplayed songs in the queue (up to 25 candidates ahead)
-        val searchLimit = min(queue.size - 1, currentIndex + 25)
-        for (idx in (currentIndex + 1)..searchLimit) {
+        // Inspect up to 25 upcoming candidates: 15 nearest + 10 stratified across the remaining tail.
+        val remainingCount = queue.size - 1 - currentIndex
+        val candidateIndices = if (remainingCount <= 25) {
+            ((currentIndex + 1) until queue.size).toList()
+        } else {
+            val nearEnd = currentIndex + 15
+            val tailStart = nearEnd + 1
+            val tailCount = (queue.size - 1) - tailStart + 1
+            val tailSample = (0 until 10).map { k ->
+                tailStart + ((k.toLong() * tailCount) / 10L).toInt().coerceAtMost(tailCount - 1)
+            }.distinct()
+            ((currentIndex + 1)..nearEnd).toList() + tailSample
+        }
+        for (idx in candidateIndices) {
             val candidate = queue[idx]
             if (candidate.id == currentSong.id || !canSelectCandidate(idx)) continue
 
             val candidateAnalysis = analysisProvider(candidate.id) ?: continue
-            val rawScore = computeCompatibilityScore(currentAnalysis, candidateAnalysis, currentBpm)
+            val rawScore = computeCompatibilityScore(currentAnalysis, candidateAnalysis, currentBpm, preferences)
             val candidateArtist = normalizeArtist(candidate.artist)
             val artistPenalty = when {
                 candidateArtist != null && candidateArtist == currentArtist -> 0.14f
                 candidateArtist != null && candidateArtist in recentArtists -> 0.07f
                 else -> 0f
             }
-            val selectionScore = rawScore * 0.4f - artistPenalty
+            val candidateAlbum = normalizeAlbum(candidate.album)
+            val albumPenalty = if (candidateAlbum != null && candidateAlbum in recentAlbums) 0.06f else 0f
+            val recentPenalty = if (candidate.id in session.recentlyPlayedIds) 0.12f else 0f
+            val duplicatePenalty = if (recordingKey(candidate) in recentRecordings) 0.25f else 0f
+            val selectionScore = rawScore * 0.4f - artistPenalty - albumPenalty - recentPenalty - duplicatePenalty
             candidates += ScoredCandidate(idx, candidate, candidateAnalysis, rawScore, selectionScore)
         }
 
@@ -71,8 +94,8 @@ object AutomixQueueSelector {
             .sortedWith(compareByDescending<ScoredCandidate> { it.selectionScore }.thenBy { it.song.id })
             .take(6)
             .map { candidate ->
-                val plan = TransitionPlanner.plan(currentAnalysis, candidate.analysis, mode, entryPositionMs = entryPositionMs)
-                val quality = plan.quality!!
+                val plan = TransitionPlanner.plan(currentAnalysis, candidate.analysis, mode, entryPositionMs = entryPositionMs, preferences = preferences)
+                val quality = TransitionQualityEvaluator.evaluate(currentAnalysis, candidate.analysis, plan, preferences)
                 val confidence = quality.confidencePercent / 100f
                 val planScore = quality.scorePercent / 100f * (0.65f + confidence * 0.35f)
                 candidate.copy(selectionScore = candidate.selectionScore + planScore * 0.6f)
@@ -86,7 +109,7 @@ object AutomixQueueSelector {
                 .filter { it.selectionScore >= maxSel - 0.045f }
                 .sortedWith(compareByDescending<ScoredCandidate> { it.selectionScore }.thenBy { it.song.id })
                 .take(4)
-            val seed = (currentSong.id * 31L + currentIndex * 17L).toInt()
+            val seed = (currentSong.id * 31L + currentIndex * 17L + session.seed).let { (it xor (it ushr 32)).toInt() }
             val pickIdx = Math.floorMod(seed, topPool.size)
             topPool[pickIdx]
         } else null
@@ -94,9 +117,9 @@ object AutomixQueueSelector {
         val bestIndex = chosen?.index ?: (currentIndex + 1)
         val chosenSong = chosen?.song ?: queue[bestIndex]
         val chosenAnalysis = chosen?.analysis ?: analysisProvider(chosenSong.id) ?: return null
-        val finalScore = chosen?.rawScore ?: computeCompatibilityScore(currentAnalysis, chosenAnalysis)
+        val finalScore = chosen?.rawScore ?: computeCompatibilityScore(currentAnalysis, chosenAnalysis, preferences = preferences)
 
-        val plan = TransitionPlanner.plan(currentAnalysis, chosenAnalysis, mode, entryPositionMs = entryPositionMs)
+        val plan = TransitionPlanner.plan(currentAnalysis, chosenAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences)
 
         return MatchResult(
             candidateIndexInQueue = bestIndex,
@@ -115,7 +138,9 @@ object AutomixQueueSelector {
         lockedNextForSongIds: Set<Long> = emptySet(), mode: AutomixMode = AutomixMode.AUTO_DJ,
         entryPositionMs: Long = 0L,
         maxLinks: Int = Int.MAX_VALUE,
-        onMove: (fromIndex: Int, toIndex: Int, count: Int) -> Unit = { _, _, _ -> }
+        onMove: (fromIndex: Int, toIndex: Int, count: Int) -> Unit = { _, _, _ -> },
+        preferences: AutomixPreferences = AutomixPreferences(),
+        session: SmartShuffleSession = SmartShuffleSession()
     ): List<Song> {
         if (currentIndex !in queue.indices || maxLinks <= 0) return queue
         val result = queue.toMutableList()
@@ -128,7 +153,7 @@ object AutomixQueueSelector {
                 val match = findBestNextTrack(current, analysis, result, index, analysisProvider,
                     mode, entry, canSelectCandidate = { candidate ->
                         result[candidate - 1].id !in lockedNextForSongIds
-                    })
+                    }, preferences = preferences, session = session)
                 if (match != null && match.candidateIndexInQueue != index + 1) {
                     val start = match.candidateIndexInQueue
                     var end = start
@@ -141,14 +166,33 @@ object AutomixQueueSelector {
             }
             val next = analysisProvider(result[index + 1].id)
             entry = if (analysis != null && next != null)
-                TransitionPlanner.plan(analysis, next, mode, entryPositionMs = entry).cueInMs else 0L
+                TransitionPlanner.plan(analysis, next, mode, entryPositionMs = entry, preferences = preferences).cueInMs else 0L
         }
         return result
     }
 
-    private fun normalizeArtist(artist: String?): String? {
-        val cleaned = artist?.trim()?.lowercase() ?: return null
+    private val versionSuffix = Regex("\\s*[\\(\\[].*?[\\)\\]]")
+    private val featuredSuffix = Regex("\\s+(?:feat\\.?|ft\\.?|featuring|with|x)\\s+.*|\\s*[,&;].*")
+
+    internal fun recordingKey(song: Song): String? {
+        val artist = normalizeArtist(song.artist) ?: return null
+        val title = (song.title as String?)?.lowercase(java.util.Locale.ROOT)
+            ?.replace(versionSuffix, "")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return "$artist\u0000$title"
+    }
+
+    internal fun normalizeArtist(artist: String?): String? {
+        val cleaned = artist?.trim()?.lowercase(java.util.Locale.ROOT)
+            ?.replace(featuredSuffix, "")?.trim() ?: return null
         if (cleaned.isEmpty() || cleaned == "<unknown>" || cleaned == "unknown artist" || cleaned == "various artists") {
+            return null
+        }
+        return cleaned
+    }
+
+    internal fun normalizeAlbum(album: String?): String? {
+        val cleaned = album?.trim()?.lowercase(java.util.Locale.ROOT) ?: return null
+        if (cleaned.isEmpty() || cleaned == "<unknown>" || cleaned == "unknown album") {
             return null
         }
         return cleaned
@@ -191,7 +235,8 @@ object AutomixQueueSelector {
     fun computeCompatibilityScore(
         current: TrackAnalysis,
         candidate: TrackAnalysis,
-        precomputedBpmA: Float? = null
+        precomputedBpmA: Float? = null,
+        preferences: AutomixPreferences = AutomixPreferences()
     ): Float {
         val bpmA = precomputedBpmA ?: localBpm(current, current.mixOutMs)
         val bpmB = localBpm(candidate, candidate.cueInMs)
@@ -218,11 +263,12 @@ object AutomixQueueSelector {
         // Unknown keys drop out of the score instead of counting as a clash.
         val keyA = current.musicalKey
         val keyB = candidate.musicalKey
-        val keyWeight = if (keyA != null && keyB != null) KEY_WEIGHT * minOf(keyA.confidence, keyB.confidence) else 0f
+        val keyWeight = if (preferences.harmonicMixingStrict && keyA != null && keyB != null) KEY_WEIGHT * minOf(keyA.confidence, keyB.confidence) else 0f
         val keyScore = if (keyA != null && keyB != null) MusicalKey.compatibility(keyA, keyB) else 0f
 
-        return ((tempoScore * TEMPO_WEIGHT + energyScore * ENERGY_WEIGHT + keyScore * keyWeight) /
-            (TEMPO_WEIGHT + ENERGY_WEIGHT + keyWeight)).coerceIn(0f, 1f)
+        val energyWeight = if (preferences.energyMatching) ENERGY_WEIGHT else 0f
+        return ((tempoScore * TEMPO_WEIGHT + energyScore * energyWeight + keyScore * keyWeight) /
+            (TEMPO_WEIGHT + energyWeight + keyWeight)).coerceIn(0f, 1f)
     }
 
     /**
@@ -232,7 +278,10 @@ object AutomixQueueSelector {
      */
     fun selectOptimalTransitionTool(
         fromAnalysis: TrackAnalysis,
-        toAnalysis: TrackAnalysis
+        toAnalysis: TrackAnalysis,
+        outPositionMs: Long = fromAnalysis.mixOutMs,
+        inPositionMs: Long = toAnalysis.cueInMs,
+        preferences: AutomixPreferences = AutomixPreferences()
     ): AutomixTransitionTool {
         // Only fall back to a soft equal-power isolator morph when a track has explicitly
         // measured beat sections that all show very unstable/drifting tempo (< 0.35f confidence,
@@ -246,11 +295,18 @@ object AutomixQueueSelector {
             return AutomixTransitionTool.SILKY_WARM_ISOLATOR
         }
 
-        val bpmA = localBpm(fromAnalysis, fromAnalysis.mixOutMs)
-        val bpmB = localBpm(toAnalysis, toAnalysis.cueInMs)
+        val bpmA = localBpm(fromAnalysis, outPositionMs)
+        val bpmB = localBpm(toAnalysis, inPositionMs)
         val directDiff = abs(bpmA - bpmB) / bpmA.coerceAtLeast(1f)
         val halfDoubleDiff = min(abs(bpmA - bpmB * 2f), abs(bpmA - bpmB * 0.5f)) / bpmA.coerceAtLeast(1f)
         val energyDelta = toAnalysis.energy - fromAnalysis.energy
+
+        val keyA = fromAnalysis.musicalKey
+        val keyB = toAnalysis.musicalKey
+        val harshKeyClash = preferences.harmonicMixingStrict &&
+            keyA != null && keyB != null &&
+            min(keyA.confidence, keyB.confidence) >= 0.55f &&
+            MusicalKey.compatibility(keyA, keyB) <= 0.35f
 
         return when {
             // 0. Vinyl Brake / Tape Stop when transitioning from high energy down to chill with wide tempo gap
@@ -261,12 +317,12 @@ object AutomixQueueSelector {
             halfDoubleDiff <= 0.06f && directDiff > 0.18f ->
                 AutomixTransitionTool.HALF_DOUBLE_TIME_BRIDGE
 
-            // 2. High-Pass Tension Riser + Echo Slam when jumping up in energy or into a fast banger
-            energyDelta >= 0.12f || (toAnalysis.energy >= 0.76f && bpmB >= 126f) ->
+            // 2. High-Pass Tension Riser + Echo Slam when jumping up in energy
+            energyDelta >= 0.12f || (energyDelta >= 0.05f && toAnalysis.energy >= 0.76f && bpmB >= 126f) ->
                 AutomixTransitionTool.HIGH_PASS_RISER_SLAM
 
-            // 3. Resonant LPF + Stereo Echo Wash when dropping energy or bridging wider BPM gaps
-            energyDelta <= -0.12f || directDiff > 0.065f ->
+            // 3. Resonant LPF + Stereo Echo Wash when dropping energy, bridging wider BPM gaps, or clashing keys
+            energyDelta <= -0.12f || directDiff > 0.065f || harshKeyClash ->
                 AutomixTransitionTool.FILTER_ECHO_WASH
 
             // 4. Warm 3-Band Isolator Morph for chill / slower melodic tracks
@@ -288,11 +344,12 @@ object AutomixQueueSelector {
         toAnalysis: TrackAnalysis,
         mode: AutomixMode = AutomixMode.CLASSIC_OUTRO,
         isCompleted: Boolean = false,
-        entryPositionMs: Long = 0L
+        entryPositionMs: Long = 0L,
+        preferences: AutomixPreferences = AutomixPreferences()
     ): SavedTransition {
-        val rawScore = computeCompatibilityScore(fromAnalysis, toAnalysis)
+        val rawScore = computeCompatibilityScore(fromAnalysis, toAnalysis, preferences = preferences)
         val scorePct = (rawScore * 100f).roundToInt().coerceIn(0, 100)
-        val plan = TransitionPlanner.plan(fromAnalysis, toAnalysis, mode, entryPositionMs = entryPositionMs)
+        val plan = TransitionPlanner.plan(fromAnalysis, toAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences)
         val tool = plan.tool
         val syncPct = ((plan.incomingTempoRatio - 1.0f) * 100f).roundToInt()
 
@@ -340,8 +397,8 @@ object AutomixQueueSelector {
             return nudgeOut to nudgeIn
         }
 
-        // Meet at 60% toward the incoming track's groove, clamped strictly to [0.94f .. 1.06f] (±6%)
-        val targetMidBpm = bpmOut * 0.45f + closestEffectiveBpmIn * 0.55f
+        // Bias toward the already-playing outgoing deck to avoid an abrupt speed lurch, clamped to [0.94f .. 1.06f]
+        val targetMidBpm = bpmOut * 0.70f + closestEffectiveBpmIn * 0.30f
         val outRatio = (targetMidBpm / bpmOut).coerceIn(0.94f, 1.06f)
         val inRatio = (targetMidBpm / closestEffectiveBpmIn).coerceIn(0.94f, 1.06f)
 

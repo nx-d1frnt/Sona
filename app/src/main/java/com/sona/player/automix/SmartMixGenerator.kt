@@ -135,18 +135,25 @@ object SmartMixGenerator {
         analysisProvider: (Long) -> TrackAnalysis?,
         playStats: Map<Long, Int> = emptyMap(),
         maxTracks: Int = DEFAULT_TARGET_TRACKS,
-        dayEpoch: Long = currentDayEpoch()
+        dayEpoch: Long = currentDayEpoch(),
+        preferences: AutomixPreferences = AutomixPreferences()
     ): List<Song> {
         val matchingPool = filterTracksForVibe(vibe, allSongs, analysisProvider)
         if (matchingPool.isEmpty()) return emptyList()
         if (matchingPool.size == 1) return listOf(matchingPool.first().first)
 
+        val targetStarterEnergy = when (vibe) {
+            AutomixVibe.CHILL -> 0.35f
+            AutomixVibe.HIGH_ENERGY -> 0.75f
+            AutomixVibe.NIGHT_DRIVE -> 0.58f
+            AutomixVibe.INSTRUMENTAL -> 0.50f
+        }
         // Select the best anchor song (prefer popular / well-analyzed track with typical vibe tempo)
         val sortedCandidates = matchingPool.map { pair ->
             val (song, analysis) = pair
             val plays = playStats[song.id] ?: 0
             val conf = if (analysis.isComplete) 1f else 0.5f
-            val baseScore = plays * 2f + conf + (1f - abs(analysis.energy - 0.6f))
+            val baseScore = plays * 2f + conf + (1f - abs(analysis.energy - targetStarterEnergy))
             pair to baseScore
         }.sortedWith(compareByDescending<Pair<Pair<Song, TrackAnalysis>, Float>> { it.second }.thenBy { it.first.first.id })
 
@@ -159,7 +166,7 @@ object SmartMixGenerator {
             sortedCandidates.first().first
         }
 
-        return chainTracks(starter, matchingPool, playStats, maxTracks, dayEpoch)
+        return chainTracks(starter, matchingPool, playStats, maxTracks, dayEpoch, preferences, vibe)
     }
 
     /**
@@ -171,7 +178,8 @@ object SmartMixGenerator {
         analysisProvider: (Long) -> TrackAnalysis?,
         playStats: Map<Long, Int> = emptyMap(),
         maxTracks: Int = DEFAULT_TARGET_TRACKS,
-        dayEpoch: Long = 0L
+        dayEpoch: Long = 0L,
+        preferences: AutomixPreferences = AutomixPreferences()
     ): List<Song> {
         val seedAnalysis = analysisProvider(seedSong.id)
             ?: TrackAnalysis(
@@ -189,7 +197,7 @@ object SmartMixGenerator {
             song to analysis
         }
 
-        return chainTracks(seedSong to seedAnalysis, candidatePool, playStats, maxTracks, dayEpoch)
+        return chainTracks(seedSong to seedAnalysis, candidatePool, playStats, maxTracks, dayEpoch, preferences)
     }
 
     /**
@@ -201,7 +209,9 @@ object SmartMixGenerator {
         pool: List<Pair<Song, TrackAnalysis>>,
         playStats: Map<Long, Int> = emptyMap(),
         maxTracks: Int = DEFAULT_TARGET_TRACKS,
-        dayEpoch: Long = 0L
+        dayEpoch: Long = 0L,
+        preferences: AutomixPreferences = AutomixPreferences(),
+        vibe: AutomixVibe? = null
     ): List<Song> {
         val resultSongs = mutableListOf<Song>()
         val resultAnalyses = mutableListOf<TrackAnalysis>()
@@ -211,51 +221,79 @@ object SmartMixGenerator {
 
         val remaining = pool.filter { it.first.id != anchor.first.id }.toMutableList()
         val recentArtists = ArrayDeque<String>()
-        normalizeArtist(anchor.first.artist)?.let { recentArtists.addLast(it) }
+        AutomixQueueSelector.normalizeArtist(anchor.first.artist)?.let { recentArtists.addLast(it) }
+        val recentAlbums = ArrayDeque<String>()
+        AutomixQueueSelector.normalizeAlbum(anchor.first.album)?.let { recentAlbums.addLast(it) }
+        val recentRecordings = ArrayDeque<String>()
+        AutomixQueueSelector.recordingKey(anchor.first)?.let { recentRecordings.addLast(it) }
 
         while (remaining.isNotEmpty() && resultSongs.size < maxTracks) {
             val currentAnalysis = resultAnalyses.last()
-            val currentArtist = normalizeArtist(resultSongs.last().artist)
+            val currentArtist = AutomixQueueSelector.normalizeArtist(resultSongs.last().artist)
+            val position = resultSongs.size
 
-            var bestIndex = -1
-            var bestScore = Float.NEGATIVE_INFINITY
+            val energyTarget = when (vibe) {
+                AutomixVibe.HIGH_ENERGY -> (0.65f + 0.18f * kotlin.math.sin(position * Math.PI / 6.0)).toFloat()
+                AutomixVibe.NIGHT_DRIVE -> (0.55f + 0.15f * kotlin.math.sin(position * Math.PI / 6.0)).toFloat()
+                else -> null
+            }
 
-            for (i in remaining.indices) {
+            val immediateScores = remaining.indices.map { i ->
                 val (candidateSong, candidateAnalysis) = remaining[i]
-                val compatScore = AutomixQueueSelector.computeCompatibilityScore(currentAnalysis, candidateAnalysis)
+                val compatScore = AutomixQueueSelector.computeCompatibilityScore(currentAnalysis, candidateAnalysis, preferences = preferences)
 
-                // Artist variety penalty
-                val candArtist = normalizeArtist(candidateSong.artist)
+                val candArtist = AutomixQueueSelector.normalizeArtist(candidateSong.artist)
                 val artistPenalty = when {
                     candArtist != null && candArtist == currentArtist -> 0.28f
                     candArtist != null && candArtist in recentArtists -> 0.12f
                     else -> 0f
                 }
+                val candAlbum = AutomixQueueSelector.normalizeAlbum(candidateSong.album)
+                val albumPenalty = if (candAlbum != null && candAlbum in recentAlbums) 0.06f else 0f
+                val duplicatePenalty = if (AutomixQueueSelector.recordingKey(candidateSong) in recentRecordings) 0.25f else 0f
 
-                // Play count familiarity bump
                 val plays = playStats[candidateSong.id] ?: 0
                 val playScore = (min(plays, 20) / 20f) * 0.06f
+                val arcPenalty = if (energyTarget != null) 0.06f * abs(candidateAnalysis.energy - energyTarget) else 0f
 
-                // Daily variety seed: subtle deterministic perturbation per day & track
                 val dailyJitter = if (dayEpoch != 0L) {
                     val hash = abs((candidateSong.id xor (dayEpoch * 2654435761L)).hashCode()) % 1000
                     (hash / 1000f - 0.5f) * 0.08f
                 } else 0f
 
-                val finalScore = compatScore + playScore - artistPenalty + dailyJitter
-                if (finalScore > bestScore) {
-                    bestScore = finalScore
-                    bestIndex = i
-                }
+                i to (compatScore + playScore - artistPenalty - albumPenalty - duplicatePenalty - arcPenalty + dailyJitter)
+            }
+
+            val bestIndex = if (remaining.size > 2) {
+                immediateScores.sortedByDescending { it.second }.take(6).maxByOrNull { (idx, baseScore) ->
+                    val candAnalysis = remaining[idx].second
+                    var maxFollowUp = 0f
+                    for (j in remaining.indices) {
+                        if (j == idx) continue
+                        val s = AutomixQueueSelector.computeCompatibilityScore(candAnalysis, remaining[j].second, preferences = preferences)
+                        if (s > maxFollowUp) maxFollowUp = s
+                    }
+                    baseScore + 0.12f * maxFollowUp
+                }?.first ?: -1
+            } else {
+                immediateScores.maxByOrNull { it.second }?.first ?: -1
             }
 
             if (bestIndex >= 0) {
                 val chosen = remaining.removeAt(bestIndex)
                 resultSongs.add(chosen.first)
                 resultAnalyses.add(chosen.second)
-                normalizeArtist(chosen.first.artist)?.let {
+                AutomixQueueSelector.normalizeArtist(chosen.first.artist)?.let {
                     if (recentArtists.size >= 3) recentArtists.removeFirst()
                     recentArtists.addLast(it)
+                }
+                AutomixQueueSelector.normalizeAlbum(chosen.first.album)?.let {
+                    if (recentAlbums.size >= 2) recentAlbums.removeFirst()
+                    recentAlbums.addLast(it)
+                }
+                AutomixQueueSelector.recordingKey(chosen.first)?.let {
+                    if (recentRecordings.size >= 8) recentRecordings.removeFirst()
+                    recentRecordings.addLast(it)
                 }
             } else {
                 break
@@ -263,13 +301,5 @@ object SmartMixGenerator {
         }
 
         return resultSongs
-    }
-
-    private fun normalizeArtist(artist: String?): String? {
-        val cleaned = artist?.trim()?.lowercase() ?: return null
-        if (cleaned.isEmpty() || cleaned == "<unknown>" || cleaned == "unknown artist" || cleaned == "various artists") {
-            return null
-        }
-        return cleaned
     }
 }

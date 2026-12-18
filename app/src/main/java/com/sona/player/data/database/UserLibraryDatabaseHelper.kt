@@ -359,6 +359,17 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         return result
     }
 
+    /** Bounded history snapshot for shuffle cooldowns; uses existing timestamps. */
+    fun getRecentlyPlayedSongIds(sinceMs: Long, limit: Int = 200): Set<Long> {
+        val result = mutableSetOf<Long>()
+        readableDatabase.query(TABLE_PLAY_STATS, arrayOf(COL_STAT_SONG_ID),
+            "$COL_STAT_LAST_PLAYED_AT >= ?", arrayOf(sinceMs.toString()), null, null,
+            "$COL_STAT_LAST_PLAYED_AT DESC", limit.coerceIn(1, 1000).toString()).use { cursor ->
+            while (cursor.moveToNext()) result += cursor.getLong(0)
+        }
+        return result
+    }
+
     fun getPlayStats(): Map<Long, Int> {
         val result = mutableMapOf<Long, Int>()
         val db = readableDatabase

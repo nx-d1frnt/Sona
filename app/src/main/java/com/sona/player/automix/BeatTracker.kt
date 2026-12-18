@@ -10,7 +10,7 @@ internal object BeatTracker {
 
     fun analyze(window: AudioWindow): BeatSection? {
         if (window.sampleRate != 16_000 || window.samples.size < 16_000 * 5) return null
-        val novelty = spectralOnsets(window.samples)
+        val (novelty, bassNovelty) = spectralOnsets(window.samples)
         val mean = novelty.average().toFloat()
         val peak = novelty.maxOrNull() ?: return null
         if (peak < 0.001f) return null
@@ -23,6 +23,7 @@ internal object BeatTracker {
         val maxLag = 86
         val correlation = DoubleArray(maxLag + 1)
         var bestLag = minLag
+        var bestWeighted = -1.0
         for (lag in minLag..maxLag) {
             var sum = 0.0
             var powerA = 0.0
@@ -32,8 +33,24 @@ internal object BeatTracker {
                 powerA += novelty[i].toDouble() * novelty[i]
                 powerB += novelty[i - lag].toDouble() * novelty[i - lag]
             }
-            correlation[lag] = if (powerA * powerB > 1e-12) sum / sqrt(powerA * powerB) else 0.0
-            if (correlation[lag] > correlation[bestLag]) bestLag = lag
+            val rawCorr = if (powerA * powerB > 1e-12) sum / sqrt(powerA * powerB) else 0.0
+            correlation[lag] = rawCorr
+            val candidateBpm = 6000.0 / lag
+            val prior = exp(-0.5 * (ln(candidateBpm / 120.0) / 0.55).pow(2))
+            val weighted = rawCorr * prior
+            if (weighted > bestWeighted) {
+                bestWeighted = weighted
+                bestLag = lag
+            }
+        }
+        if (6000.0 / bestLag < 88.0) {
+            val center = (bestLag / 2.0).roundToInt()
+            val doubleLag = ((center - 1)..(center + 1))
+                .filter { it in minLag..maxLag }
+                .maxByOrNull { correlation[it] }
+            if (doubleLag != null && correlation[doubleLag] >= correlation[bestLag] * 0.35) {
+                bestLag = doubleLag
+            }
         }
         if (correlation[bestLag] < 0.18) return null
         var periodMs = bestLag * 10.0
@@ -91,7 +108,7 @@ internal object BeatTracker {
         if (bestBeats.size < 6) return null
         val confidence = (bestQuality * min(1.0, correlation[bestLag] / 0.65)).toFloat().coerceIn(0f, 1f)
         val finalBeats = bestBeats.distinct()
-        val phase = detectDownbeatPhase(finalBeats, novelty, periodMs)
+        val phase = detectDownbeatPhase(finalBeats, novelty, bassNovelty, periodMs)
         return BeatSection(
             window.startMs,
             window.endMs,
@@ -102,7 +119,12 @@ internal object BeatTracker {
         )
     }
 
-    private fun detectDownbeatPhase(beats: List<Double>, novelty: FloatArray, periodMs: Double): Int {
+    private fun detectDownbeatPhase(
+        beats: List<Double>,
+        novelty: FloatArray,
+        bassNovelty: FloatArray,
+        periodMs: Double
+    ): Int {
         if (beats.size < 4) return 0
         var bestPhase = 0
         var maxScore = -1.0
@@ -113,10 +135,12 @@ internal object BeatTracker {
                 if (((beats[i] - beats.first()) / periodMs).roundToInt() % 4 != phase) continue
                 val frame = ((beats[i] - FFT_SIZE * 500.0 / 16_000) / 10.0).roundToInt()
                 var peak = 0f
+                var bassPeak = 0f
                 for (f in (frame - 2).coerceAtLeast(0)..(frame + 2).coerceAtMost(novelty.lastIndex)) {
                     if (novelty[f] > peak) peak = novelty[f]
+                    if (bassNovelty[f] > bassPeak) bassPeak = bassNovelty[f]
                 }
-                sum += peak
+                sum += 0.75 * bassPeak + 0.25 * peak
                 count++
             }
             val avg = if (count > 0) sum / count else 0.0
@@ -128,9 +152,10 @@ internal object BeatTracker {
         return bestPhase
     }
 
-    private fun spectralOnsets(samples: FloatArray): FloatArray {
+    private fun spectralOnsets(samples: FloatArray): Pair<FloatArray, FloatArray> {
         val count = (samples.size - FFT_SIZE) / HOP + 1
         val result = FloatArray(count)
+        val bassResult = FloatArray(count)
         val real = DoubleArray(FFT_SIZE)
         val imaginary = DoubleArray(FFT_SIZE)
         val previous = DoubleArray(FFT_SIZE / 2)
@@ -140,14 +165,21 @@ internal object BeatTracker {
                 imaginary[i] = 0.0
             }
             Fft.transform(real, imaginary)
-            var flux = 0.0
-            for (bin in 2 until 160) { // ~62..5000 Hz; bass weighted for kick attacks.
+            var highFlux = 0.0
+            var bassFlux = 0.0
+            for (bin in 2 until 160) { // ~62..5000 Hz; normalize bass and mid/high bands separately.
                 val magnitude = ln(1 + hypot(real[bin], imaginary[bin]))
-                flux += max(0.0, magnitude - previous[bin]) * if (bin < 8) 1.5 else 1.0
+                val delta = max(0.0, magnitude - previous[bin])
+                if (bin <= 6) bassFlux += delta else highFlux += delta
                 previous[bin] = magnitude
             }
-            if (frame > 0) result[frame] = (flux / 158).toFloat()
+            if (frame > 0) {
+                val bass = bassFlux / 5.0
+                val high = highFlux / 153.0
+                result[frame] = (0.55 * bass + 0.45 * high).toFloat()
+                bassResult[frame] = bass.toFloat()
+            }
         }
-        return result
+        return result to bassResult
     }
 }

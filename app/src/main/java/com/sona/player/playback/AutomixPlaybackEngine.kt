@@ -17,6 +17,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
+import com.sona.player.automix.AutomixPreferences
+import com.sona.player.automix.SmartShuffleSession
+import com.sona.player.automix.automixPreferences
+import com.sona.player.data.repository.SettingsRepository
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.sona.player.automix.LoudnessNormalizer
 import com.sona.player.automix.TransitionEnvelopes
 import com.sona.player.automix.TransitionPlan
@@ -189,6 +196,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         onSeekToItem = { index, position ->
             lastManualSeekTimeMs = System.currentTimeMillis()
             cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
             activeDeck.seekTo(index, position)
             listeningGuard.onManualSeek()
         },
@@ -206,10 +215,42 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     private val savedTransitions = mutableMapOf<String, SavedTransition>()
     private val userLockedNextForSongId = mutableSetOf<Long>()
     private val smartQueueProgress = SmartQueueProgress()
+    private var preferences = AutomixPreferences(transitionDurationMs = 8000L)
+    private var shuffleSession = SmartShuffleSession()
+    private var needsNewShuffleSession = true
+
+    private suspend fun loadShuffleSession(): SmartShuffleSession {
+        val recent = withContext(Dispatchers.IO) {
+            com.sona.player.data.database.UserLibraryDatabaseHelper.getInstance(context)
+                .getRecentlyPlayedSongIds(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
+        }
+        return SmartShuffleSession(kotlin.random.Random.nextLong(), recent)
+    }
+
+    private fun applyAutomixPreferences(updated: AutomixPreferences) {
+        if (preferences == updated && _playerState.value.automix.preferences == updated) return
+        preferences = updated
+        _playerState.value = _playerState.value.copy(automix = _playerState.value.automix.copy(preferences = updated))
+        transitionRebuildJob?.cancel()
+        foregroundPlanJob?.cancel()
+        foregroundPlanSource = null
+        foregroundPlan = null
+        isPrebufferedForIndex = -1
+        smartQueueProgress.clear()
+        val index = _playerState.value.currentIndex
+        rebuildSavedTransitions(index.coerceAtLeast(0))
+        if (index in playlist.indices) triggerAnalysisAndSmartQueue(index)
+    }
 
     private var progressTrackerJob: Job? = null
     private var analysisJob: Job? = null
     private var crossfadeJob: Job? = null
+    private var tempoGlideJob: Job? = null
+
+    private fun cancelTempoGlide() {
+        tempoGlideJob?.cancel()
+        tempoGlideJob = null
+    }
 
     private var isPrebufferedForIndex: Int = -1
     private var activeTransitionTargetIndex: Int = -1
@@ -256,6 +297,14 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     init {
         attachDeckListener(deckA)
         attachDeckListener(deckB)
+        scope.launch {
+            SettingsRepository.getInstance(context).settingsFlow.map { it.automixPreferences() }
+                .distinctUntilChanged().collectLatest {
+                    // The audible overlap keeps the immutable plan it started with.
+                    while (crossfadeJob?.isActive == true) delay(100L)
+                    applyAutomixPreferences(it)
+                }
+        }
     }
 
     fun attachMediaSession(session: MediaSession) {
@@ -318,6 +367,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                     return // Handled by crossfade engine
                 }
 
+                cancelTempoGlide()
                 listeningGuard.enter(deck.currentPosition)
                 val currentIdx = deck.currentMediaItemIndex
                 val song = playlist.getOrNull(currentIdx)
@@ -394,7 +444,10 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     fun playQueue(songs: List<Song>, startIndex: Int = 0) {
         if (songs.isEmpty()) return
         cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
 
+        needsNewShuffleSession = true
         originalQueueOrder.clear()
         originalQueueOrder.addAll(songs)
 
@@ -473,6 +526,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     private fun pauseInternal() {
         if (crossfadeJob?.isActive == true) {
             cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
         }
         activeDeck.pause()
         inactiveDeck.pause()
@@ -480,8 +535,11 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
     fun seekTo(positionMs: Long) {
         lastManualSeekTimeMs = System.currentTimeMillis()
+        cancelTempoGlide()
         if (crossfadeJob?.isActive == true) {
             cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
         }
         activeDeck.seekTo(positionMs)
         listeningGuard.onManualSeek()
@@ -519,6 +577,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
         if (crossfadeJob?.isActive == true) {
             cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
         }
 
         val targetSong = playlist[targetIndex]
@@ -587,7 +647,9 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
         isPrebufferedForIndex = -1
         smartQueueProgress.clear()
-        playlist.removeAt(index)
+        val removed = playlist.removeAt(index)
+        val origIdx = originalQueueOrder.indexOfFirst { it.id == removed.id }
+        if (origIdx >= 0) originalQueueOrder.removeAt(origIdx)
         if (activeDeck.mediaItemCount > index) {
             activeDeck.removeMediaItem(index)
         }
@@ -679,8 +741,11 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     }
 
     fun skipToPrevious() {
+        cancelTempoGlide()
         if (crossfadeJob?.isActive == true) {
             cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
         }
         if (activeDeck.currentPosition > 4000L) {
             activeDeck.seekTo(0L)
@@ -784,6 +849,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val newEnabled = (mode != AutomixMode.OFF)
         if (!newEnabled && crossfadeJob?.isActive == true) {
             cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
         }
         isPrebufferedForIndex = -1
         val curIdx = _playerState.value.currentIndex.coerceAtLeast(0)
@@ -806,6 +873,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
     fun setShuffleMode(mode: ShuffleMode) {
         if (_playerState.value.shuffleMode == mode) return
+        if (mode == ShuffleMode.SMART) needsNewShuffleSession = true
         smartQueueProgress.clear()
         activeDeck.shuffleModeEnabled = false
         inactiveDeck.shuffleModeEnabled = false
@@ -838,10 +906,21 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             }
         }
 
+        isPrebufferedForIndex = -1
+        rebuildSavedTransitions(curIdx.coerceAtLeast(0))
+        val nextSong = playlist.getOrNull(curIdx + 1)
+        val nextAnalysis = nextSong?.let { analysisEngine.getCached(it.id) }
+
         _playerState.value = _playerState.value.copy(
             isShuffleEnabled = (mode != ShuffleMode.OFF),
             shuffleMode = mode,
-            currentQueue = playlist.toList()
+            smartQueueUpdatedAtMs = 0L,
+            currentQueue = playlist.toList(),
+            automix = _playerState.value.automix.copy(
+                nextMatchedSong = nextSong,
+                nextMatchedAnalysis = nextAnalysis,
+                savedTransitions = savedTransitions.toMap()
+            )
         )
 
         if (mode == ShuffleMode.SMART && curIdx in playlist.indices) {
@@ -864,6 +943,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val newEnabled = (nextMode != AutomixMode.OFF)
         if (!newEnabled && crossfadeJob?.isActive == true) {
             cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
         }
         isPrebufferedForIndex = -1
         val curIdx = _playerState.value.currentIndex.coerceAtLeast(0)
@@ -898,6 +979,13 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             }
             try {
                 awaitPlayback()
+                if (smart && needsNewShuffleSession) {
+                    val session = loadShuffleSession()
+                    if (!stillCurrent()) return@launch
+                    shuffleSession = session
+                    needsNewShuffleSession = false
+                    smartQueueProgress.clear()
+                }
                 if (!stillCurrent()) return@launch
                 _playerState.value = _playerState.value.copy(
                     automix = _playerState.value.automix.copy(isAnalyzing = true))
@@ -976,7 +1064,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
     /** Inputs a saved transition was planned from; analyses are immutable, so identity means "unchanged". */
     private data class TransitionSource(val mode: AutomixMode, val from: TrackAnalysis, val to: TrackAnalysis,
-                                        val entryPositionMs: Long = 0L)
+                                        val entryPositionMs: Long = 0L, val preferences: AutomixPreferences = AutomixPreferences())
     private class PendingTransition(val index: Int, val key: String, val fromId: Long, val toId: Long,
                                     val source: TransitionSource, val completed: Boolean)
     private val transitionSources = mutableMapOf<String, TransitionSource>()
@@ -1008,7 +1096,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 continue
             }
             val source = TransitionSource(activeMode, analysisA, analysisB,
-                if (i == currentIndex) listeningGuard.entryPositionMs else 0L)
+                if (i == currentIndex) listeningGuard.entryPositionMs else 0L, preferences)
             if (existing != null && transitionSources[key]?.matches(source) == true) {
                 if (existing.isCompleted != completed) savedTransitions[key] = existing.copy(isCompleted = completed)
             } else {
@@ -1031,11 +1119,13 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                             toAnalysis = p.source.to,
                             mode = p.source.mode,
                             isCompleted = p.completed,
-                            entryPositionMs = p.source.entryPositionMs
+                            entryPositionMs = p.source.entryPositionMs,
+                            preferences = p.source.preferences
                         )
                     }
                 }
                 for ((p, transition) in built) {
+                    if (p.source.preferences != preferences || p.source.mode != _playerState.value.automix.mode) continue
                     if (playlist.getOrNull(p.index)?.id != p.fromId ||
                         playlist.getOrNull(p.index + 1)?.id != p.toId) continue
                     if (p.index == _playerState.value.currentIndex &&
@@ -1052,7 +1142,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     }
 
     private fun TransitionSource.matches(other: TransitionSource) =
-        mode == other.mode && from === other.from && to === other.to && entryPositionMs == other.entryPositionMs
+        mode == other.mode && from === other.from && to === other.to && entryPositionMs == other.entryPositionMs && preferences == other.preferences
 
     private fun publishSavedTransitions() {
         val state = _playerState.value
@@ -1096,6 +1186,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             val snapshot = playlist.toList()
             val locks = userLockedNextForSongId.toSet()
             val mode = _playerState.value.automix.mode
+            val planningPreferences = preferences
+            val session = shuffleSession
             val actualEntry = listeningGuard.entryPositionMs
             val previous = snapshot.getOrNull(cursor - 1)
             val current = snapshot.getOrNull(cursor) ?: return
@@ -1130,7 +1222,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                     val ordered = AutomixQueueSelector.buildSmartQueue(snapshot, cursor, {
                         coroutineContext.ensureActive()
                         analyses[it]
-                    }, locks, mode, entry, maxLinks = count, onMove = { from, to, size ->
+                    }, locks, mode, entry, maxLinks = count, preferences = planningPreferences, session = session, onMove = { from, to, size ->
                         moves += QueueMove(from, to, size)
                     })
                     var plannedEntry = entry
@@ -1142,9 +1234,9 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                             plannedEntry = 0L
                             null
                         } else {
-                            val source = TransitionSource(mode, from, to, plannedEntry)
+                            val source = TransitionSource(mode, from, to, plannedEntry, planningPreferences)
                             val saved = AutomixQueueSelector.buildSavedTransition(from.songId, to.songId, from, to,
-                                mode, entryPositionMs = plannedEntry)
+                                mode, entryPositionMs = plannedEntry, preferences = planningPreferences)
                             plannedEntry = saved.cueInMs
                             source to saved
                         }
@@ -1164,6 +1256,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             if (_playerState.value.shuffleMode != ShuffleMode.SMART ||
                 _playerState.value.currentIndex != currentIndex || crossfadeJob?.isActive == true ||
                 playlist != snapshot || userLockedNextForSongId != locks ||
+                preferences != planningPreferences || shuffleSession != session ||
                 _playerState.value.automix.mode != mode || listeningGuard.entryPositionMs != actualEntry) return
             val nextChanged = snapshot.getOrNull(currentIndex + 1)?.id != batch.queue.getOrNull(currentIndex + 1)?.id
             if (batch.replacementItems.isNotEmpty()) {
@@ -1248,14 +1341,14 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     private var foregroundPlanJob: Job? = null
 
     private fun foregroundTransitionPlan(from: TrackAnalysis, to: TrackAnalysis, mode: AutomixMode): TransitionPlan? {
-        val source = TransitionSource(mode, from, to, listeningGuard.entryPositionMs)
+        val source = TransitionSource(mode, from, to, listeningGuard.entryPositionMs, preferences)
         if (foregroundPlanSource?.matches(source) == true) return foregroundPlan
         foregroundPlanJob?.cancel()
         foregroundPlanSource = source
         foregroundPlan = null
         foregroundPlanJob = scope.launch {
             val plan = withContext(Dispatchers.Default) {
-                TransitionPlanner.plan(from, to, mode, entryPositionMs = source.entryPositionMs)
+                TransitionPlanner.plan(from, to, mode, entryPositionMs = source.entryPositionMs, preferences = source.preferences)
             }
             if (foregroundPlanSource?.matches(source) == true) foregroundPlan = plan
         }
@@ -1318,7 +1411,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val mode = _playerState.value.automix.mode
         val plan = if (curAnalysis != null && nextAnalysis != null)
             foregroundTransitionPlan(curAnalysis, nextAnalysis, mode)
-                ?: TransitionPlanner.plan(curAnalysis, nextAnalysis, mode, entryPositionMs = listeningGuard.entryPositionMs)
+                ?: TransitionPlanner.plan(curAnalysis, nextAnalysis, mode, entryPositionMs = listeningGuard.entryPositionMs, preferences = preferences)
         else null
         if (isPrebufferedForIndex == nextIndex && prebufferedSongId == nextSong.id && prebufferedPlan == plan) return
         val cueInMs = plan?.cueInMs ?: nextAnalysis?.effectiveCueInMs(mode, curEnergy, curAnalysis) ?: 0L
@@ -1342,6 +1435,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         customDurationMs: Long? = null
     ) {
         if (crossfadeJob?.isActive == true) return
+        cancelTempoGlide()
 
         prebufferInactiveDeck(nextIndex)
 
@@ -1358,70 +1452,18 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         analysisJob?.cancel()
         analysisJob = null
 
-        // Ensure incomingDeck is positioned at the smart entry point (in case analysis finished after prebuffer)
         val activeMode = _playerState.value.automix.mode
         val curEnergy = curAnalysis?.energy ?: 0.6f
-        val plan = if (curAnalysis != null && nextAnalysis != null) {
-            TransitionPlanner.plan(curAnalysis, nextAnalysis, activeMode, customDurationMs,
-                if (customDurationMs != null) outgoingDeck.currentPosition else null, listeningGuard.entryPositionMs)
-        } else TransitionPlan(
-            tool = AutomixTransitionTool.SILKY_WARM_ISOLATOR,
-            mixOutMs = outgoingDeck.currentPosition,
-            cueInMs = nextAnalysis?.effectiveCueInMs(activeMode, curEnergy, curAnalysis) ?: 0L,
-            durationMs = customDurationMs ?: 10_500L,
-            outgoingGain = LoudnessNormalizer.gain(curAnalysis), incomingGain = LoudnessNormalizer.gain(nextAnalysis)
-        )
-        val targetCueInMs = plan.cueInMs
-        if (kotlin.math.abs(incomingDeck.currentPosition - targetCueInMs) > 80L) {
-            incomingDeck.seekTo(nextIndex, targetCueInMs)
-        }
-        val crossfadeDurationMs = plan.durationMs
+        val actualOutPos = if (customDurationMs != null) outgoingDeck.currentPosition else null
+        val entryPos = listeningGuard.entryPositionMs
+        val planningPrefs = preferences
+        val cachedForegroundPlan = if (customDurationMs == null && curAnalysis != null && nextAnalysis != null) {
+            val source = TransitionSource(activeMode, curAnalysis, nextAnalysis, entryPos, planningPrefs)
+            foregroundPlan?.takeIf { foregroundPlanSource?.matches(source) == true }
+        } else null
+
         activeTransitionTargetIndex = nextIndex
         transitionIncomingDeck = incomingDeck
-        android.util.Log.i("SonaAutomix", "transition from=${outgoingSong?.id} to=${nextSong.id} mode=$activeMode out=${outgoingDeck.currentPosition} cue=${plan.cueInMs} tool=${plan.tool} heard=${listeningGuard.playedMs} manual=${customDurationMs != null}")
-        val selectedTool = plan.tool
-        val outTempoRatio = plan.outgoingTempoRatio
-        val inTempoRatio = plan.incomingTempoRatio
-
-        // Lock this transition pair in savedTransitions so it is preserved
-        if (outgoingSong != null && curAnalysis != null && nextAnalysis != null) {
-            val key = SavedTransition.key(outgoingSong.id, nextSong.id)
-            savedTransitions[key] = AutomixQueueSelector.buildSavedTransition(
-                fromSongId = outgoingSong.id,
-                toSongId = nextSong.id,
-                fromAnalysis = curAnalysis,
-                toAnalysis = nextAnalysis,
-                mode = activeMode,
-                isCompleted = false
-            ).copy(
-                transitionTool = selectedTool,
-                transitionStyle = selectedTool.displayName,
-                overlapDurationMs = plan.durationMs,
-                cueInMs = plan.cueInMs,
-                quality = plan.quality,
-                tempoSyncPercent = ((plan.incomingTempoRatio - 1f) * 100f).roundToInt()
-            )
-            // Mark as up to date so a background rebuild doesn't replace the live plan's details.
-            transitionSources[key] = TransitionSource(activeMode, curAnalysis, nextAnalysis, listeningGuard.entryPositionMs)
-            userLockedNextForSongId.add(outgoingSong.id)
-        }
-
-        // Ensure transitionTargetSong & nextMatchedSong are explicitly set before transition starts
-        _playerState.value = _playerState.value.copy(
-            automix = _playerState.value.automix.copy(
-                isTransitioning = true,
-                isAnalyzing = false,
-                transitionProgress = 0f,
-                transitionTargetSong = nextSong,
-                transitionFromSongId = outgoingSong?.id,
-                activeTransitionTool = selectedTool,
-                nextMatchedSong = nextSong,
-                nextMatchedAnalysis = nextAnalysis,
-                activeTempoRatio = inTempoRatio,
-                analyzedTracks = analysisEngine.getAllCached(),
-                savedTransitions = savedTransitions.toMap()
-            )
-        )
 
         // Prevent native auto-advance from racing the deck swap. Let the outgoing
         // item actually end, rather than pausing it before an unready incoming deck.
@@ -1430,6 +1472,70 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         if (firstUpcoming < outgoingDeck.mediaItemCount) outgoingDeck.removeMediaItems(firstUpcoming, outgoingDeck.mediaItemCount)
 
         crossfadeJob = scope.launch {
+            val plan = cachedForegroundPlan ?: if (curAnalysis != null && nextAnalysis != null) {
+                withContext(Dispatchers.Default) {
+                    TransitionPlanner.plan(curAnalysis, nextAnalysis, activeMode, customDurationMs,
+                        actualOutPos, entryPos, planningPrefs)
+                }
+            } else TransitionPlan(
+                tool = AutomixTransitionTool.SILKY_WARM_ISOLATOR,
+                mixOutMs = actualOutPos ?: outgoingDeck.currentPosition,
+                cueInMs = nextAnalysis?.effectiveCueInMs(activeMode, curEnergy, curAnalysis) ?: 0L,
+                durationMs = customDurationMs ?: planningPrefs.transitionDurationMs ?: 10_500L,
+                outgoingGain = LoudnessNormalizer.transitionGain(curAnalysis, null),
+                incomingGain = LoudnessNormalizer.transitionGain(nextAnalysis, null)
+            )
+            val targetCueInMs = plan.cueInMs
+            if (kotlin.math.abs(incomingDeck.currentPosition - targetCueInMs) > 80L) {
+                incomingDeck.seekTo(nextIndex, targetCueInMs)
+            }
+            val crossfadeDurationMs = plan.durationMs
+            android.util.Log.i("SonaAutomix", "transition from=${outgoingSong?.id} to=${nextSong.id} mode=$activeMode out=${outgoingDeck.currentPosition} cue=${plan.cueInMs} tool=${plan.tool} heard=${listeningGuard.playedMs} manual=${customDurationMs != null}")
+            val selectedTool = plan.tool
+            val outTempoRatio = plan.outgoingTempoRatio
+            val inTempoRatio = plan.incomingTempoRatio
+
+            // Lock this transition pair in savedTransitions so it is preserved
+            if (outgoingSong != null && curAnalysis != null && nextAnalysis != null) {
+                val key = SavedTransition.key(outgoingSong.id, nextSong.id)
+                savedTransitions[key] = AutomixQueueSelector.buildSavedTransition(
+                    fromSongId = outgoingSong.id,
+                    toSongId = nextSong.id,
+                    fromAnalysis = curAnalysis,
+                    toAnalysis = nextAnalysis,
+                    mode = activeMode,
+                    isCompleted = false,
+                    preferences = planningPrefs
+                ).copy(
+                    transitionTool = selectedTool,
+                    transitionStyle = selectedTool.displayName,
+                    overlapDurationMs = plan.durationMs,
+                    cueInMs = plan.cueInMs,
+                    quality = plan.quality,
+                    tempoSyncPercent = ((plan.incomingTempoRatio - 1f) * 100f).roundToInt()
+                )
+                // Mark as up to date so a background rebuild doesn't replace the live plan's details.
+                transitionSources[key] = TransitionSource(activeMode, curAnalysis, nextAnalysis, entryPos, planningPrefs)
+                userLockedNextForSongId.add(outgoingSong.id)
+            }
+
+            // Ensure transitionTargetSong & nextMatchedSong are explicitly set before transition starts
+            _playerState.value = _playerState.value.copy(
+                automix = _playerState.value.automix.copy(
+                    isTransitioning = true,
+                    isAnalyzing = false,
+                    transitionProgress = 0f,
+                    transitionTargetSong = nextSong,
+                    transitionFromSongId = outgoingSong?.id,
+                    activeTransitionTool = selectedTool,
+                    nextMatchedSong = nextSong,
+                    nextMatchedAnalysis = nextAnalysis,
+                    activeTempoRatio = inTempoRatio,
+                    analyzedTracks = analysisEngine.getAllCached(),
+                    savedTransitions = savedTransitions.toMap()
+                )
+            )
+
             // Preparation/seek can still be pending, especially after a manual Next.
             // Keep the outgoing deck audible until the incoming decoder is ready.
             val ready = withTimeoutOrNull(8_000L) {
@@ -1454,7 +1560,6 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             incomingEq.updateIncomingEq(0f, selectedTool)
             // Keep one common tempo throughout the overlap. Changing Sonic parameters
             // every animation tick would repeatedly drain/flush the audio pipeline.
-            outgoingDeck.playbackParameters = PlaybackParameters(outTempoRatio, 1f)
             incomingDeck.playbackParameters = PlaybackParameters(inTempoRatio, 1f)
             incomingDeck.volume = 0f
             // Start near a measured outgoing beat, rather than on an arbitrary 200ms UI tick.
@@ -1462,17 +1567,33 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             val plannedMixOut = if (customDurationMs == null) {
                 plan.mixOutMs
             } else outgoingDeck.currentPosition
+            val preferDownbeat = nextAnalysis != null && MusicalCueSelector.isDownbeat(nextAnalysis, targetCueInMs)
             val beatStart = if (curAnalysis != null && nextAnalysis != null &&
                 MusicalCueSelector.isMeasuredBeat(nextAnalysis, targetCueInMs)
             ) MusicalCueSelector.nextBeatForStart(curAnalysis, outgoingDeck.currentPosition,
-                maxOf(plannedMixOut, outgoingDeck.currentPosition + 100L)) else null
+                maxOf(plannedMixOut, outgoingDeck.currentPosition + 100L), preferDownbeat) else null
             val scheduledStart = beatStart ?: plannedMixOut
+            val preRollMs = 80L
+            var incomingStarted = false
             if (scheduledStart > outgoingDeck.currentPosition) {
-                withTimeoutOrNull(1800L) {
-                    while (outgoingDeck.isPlaying && outgoingDeck.currentPosition < scheduledStart) delay(8L)
+                val preRollTarget = (scheduledStart - preRollMs).coerceAtLeast(outgoingDeck.currentPosition)
+                if (preRollTarget > outgoingDeck.currentPosition) {
+                    withTimeoutOrNull(2400L) {
+                        while (outgoingDeck.isPlaying && outgoingDeck.currentPosition < preRollTarget) delay(8L)
+                    }
+                }
+                if (scheduledStart - outgoingDeck.currentPosition > 20L) {
+                    incomingDeck.play()
+                    incomingStarted = true
+                    withTimeoutOrNull(200L) {
+                        while (outgoingDeck.isPlaying && outgoingDeck.currentPosition < scheduledStart) delay(8L)
+                    }
                 }
             }
-            incomingDeck.play()
+            outgoingDeck.playbackParameters = PlaybackParameters(outTempoRatio, 1f)
+            if (!incomingStarted) {
+                incomingDeck.play()
+            }
 
             // Progress follows the wall clock, so main-thread jitter and delay() overshoot don't
             // stretch the fade. Time spent waiting on a buffering incoming deck is excluded.
@@ -1506,7 +1627,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
                 val activeUiTempo = if (t < 0.50f) outTempoRatio else inTempoRatio
 
-                // For vinyl brake, decelerate the outgoing deck in the spin-down phase (t >= 0.60)
+                // For vinyl brake, decelerate pitch and speed together in the spin-down phase (t >= 0.60)
                 if (selectedTool == AutomixTransitionTool.VINYL_BRAKE && outgoingDeck.isPlaying) {
                     val brakeTempo = if (t < 0.60f) {
                         outTempoRatio
@@ -1514,9 +1635,9 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                         val brakeFrac = ((t - 0.60f) / 0.40f).coerceIn(0f, 1f)
                         (outTempoRatio * (1f - brakeFrac * 0.75f)).coerceAtLeast(0.25f)
                     }
-                    if (kotlin.math.abs(brakeTempo - lastOutgoingBrakeTempo) >= 0.08f || (t >= 0.95f && lastOutgoingBrakeTempo > 0.30f)) {
+                    if (kotlin.math.abs(brakeTempo - lastOutgoingBrakeTempo) >= 0.04f || (t >= 0.95f && lastOutgoingBrakeTempo > 0.30f)) {
                         lastOutgoingBrakeTempo = brakeTempo
-                        outgoingDeck.playbackParameters = PlaybackParameters(brakeTempo, 1f)
+                        outgoingDeck.playbackParameters = PlaybackParameters(brakeTempo, brakeTempo)
                     }
                 }
 
@@ -1535,7 +1656,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 // advance nextMatchedSong to (nextIndex + 1) so the banner never duplicates currentSong!
                 if (t >= plan.handoffFraction && !hasSwappedActiveDeck) {
                     hasSwappedActiveDeck = true
-                    activateDeck(incomingDeck, outgoingDeck)
+                    activateDeck(incomingDeck, outgoingDeck, targetCueInMs)
 
                     val upcomingAfterNext = playlist.getOrNull(nextIndex + 1)
                     val upcomingAfterNextAnalysis = upcomingAfterNext?.let { analysisEngine.getCached(it.id) }
@@ -1576,7 +1697,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             }
 
             crossfadeJob = null
-            finishCrossfade(incomingDeck, outgoingDeck, nextIndex, nextSong)
+            finishCrossfade(incomingDeck, outgoingDeck, nextIndex, nextSong,
+                incomingTempoRatio = inTempoRatio, entryPositionMs = targetCueInMs)
         }
     }
 
@@ -1594,17 +1716,19 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val ended = activeDeck.playbackState == Player.STATE_ENDED
         android.util.Log.w("SonaAutomix", "Crossfade preparation/playback failed; restore queue ended=$ended")
         cancelActiveCrossfade()
+        cancelTempoGlide()
+        listeningGuard.enter(0L)
         if (resume) {
             if ((ended && activeDeck.playbackState == Player.STATE_ENDED) || activeDeck.playerError != null) advanceAfterEnd()
             else play()
         }
     }
 
-    private fun activateDeck(incoming: ExoPlayer, outgoing: ExoPlayer) {
+    private fun activateDeck(incoming: ExoPlayer, outgoing: ExoPlayer, entryPositionMs: Long = incoming.currentPosition) {
         if (activeDeck !== incoming) {
-            listeningGuard.enter(incoming.currentPosition)
+            listeningGuard.enter(entryPositionMs)
             _playerState.value = _playerState.value.copy(smartQueueUpdatedAtMs = 0L,
-                automix = _playerState.value.automix.copy(entryPositionMs = listeningGuard.entryPositionMs))
+                automix = _playerState.value.automix.copy(entryPositionMs = listeningGuard.entryPositionMs, preferences = preferences))
         }
         activeDeck = incoming
         inactiveDeck = outgoing
@@ -1618,19 +1742,27 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         incoming: ExoPlayer,
         outgoing: ExoPlayer,
         targetIndex: Int,
-        targetSong: Song
+        targetSong: Song,
+        incomingTempoRatio: Float = 1f,
+        immediateTempoReset: Boolean = false,
+        entryPositionMs: Long = incoming.currentPosition
     ) {
         val fromId = _playerState.value.automix.transitionFromSongId
         outgoing.pause()
         outgoing.volume = duckMultiplier
         outgoing.playbackParameters = PlaybackParameters.DEFAULT
         restoreEchoQueue()
-        eqProcessorA.resetEq()
-        eqProcessorB.resetEq()
+        getEqForDeck(outgoing).resetEq()
+        getEqForDeck(incoming).releaseEq()
         incoming.volume = duckMultiplier
-        incoming.playbackParameters = PlaybackParameters.DEFAULT
+        val needsTempoGlide = !immediateTempoReset && kotlin.math.abs(incomingTempoRatio - 1f) > 0.004f
+        if (!needsTempoGlide) {
+            incoming.playbackParameters = PlaybackParameters.DEFAULT
+        } else {
+            incoming.playbackParameters = PlaybackParameters(incomingTempoRatio, 1f)
+        }
         applyTrackNormalization(incoming, targetSong.id)
-        activateDeck(incoming, outgoing)
+        activateDeck(incoming, outgoing, entryPositionMs)
         isPrebufferedForIndex = -1
         activeTransitionTargetIndex = -1
         transitionIncomingDeck = null
@@ -1654,14 +1786,42 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 nextMatchedAnalysis = upcoming?.let { analysisEngine.getCached(it.id) },
                 isTransitioning = false,
                 transitionProgress = 0f,
-                activeTempoRatio = 1f,
+                activeTempoRatio = if (needsTempoGlide) incomingTempoRatio else 1f,
                 analyzedTracks = analysisEngine.getAllCached(),
                 savedTransitions = savedTransitions.toMap()
             )
         )
+        if (needsTempoGlide) {
+            startTempoGlide(incoming, incomingTempoRatio)
+        }
         triggerAnalysisAndSmartQueue(targetIndex)
         scope.launch(Dispatchers.IO) {
             com.sona.player.data.database.UserLibraryDatabaseHelper.getInstance(context).recordPlay(targetSong.id)
+        }
+    }
+
+    private fun startTempoGlide(deck: ExoPlayer, startRatio: Float) {
+        cancelTempoGlide()
+        tempoGlideJob = scope.launch {
+            var current = startRatio
+            while (isActive && deck === activeDeck && crossfadeJob?.isActive != true) {
+                delay(300L)
+                if (!isActive || deck !== activeDeck || crossfadeJob?.isActive == true) return@launch
+                val delta = 1f - current
+                if (kotlin.math.abs(delta) <= 0.005f) {
+                    deck.playbackParameters = PlaybackParameters.DEFAULT
+                    _playerState.value = _playerState.value.copy(
+                        automix = _playerState.value.automix.copy(activeTempoRatio = 1f)
+                    )
+                    break
+                }
+                current += if (delta > 0f) 0.005f else -0.005f
+                deck.playbackParameters = PlaybackParameters(current, 1f)
+                _playerState.value = _playerState.value.copy(
+                    automix = _playerState.value.automix.copy(activeTempoRatio = current)
+                )
+            }
+            tempoGlideJob = null
         }
     }
 
@@ -1674,11 +1834,12 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val outgoing = if (incoming === deckA) deckB else deckA
         crossfadeJob?.cancel()
         crossfadeJob = null
-        finishCrossfade(incoming, outgoing, targetIndex, targetSong)
+        finishCrossfade(incoming, outgoing, targetIndex, targetSong, immediateTempoReset = true)
         play()
     }
 
     private fun cancelActiveCrossfade() {
+        cancelTempoGlide()
         crossfadeJob?.cancel()
         crossfadeJob = null
         isPrebufferedForIndex = -1

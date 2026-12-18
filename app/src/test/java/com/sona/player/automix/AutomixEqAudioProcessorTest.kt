@@ -225,4 +225,29 @@ class AutomixEqAudioProcessorTest {
         assertTrue("Vocal band RMS with ducking should be significantly lower than without ducking",
             rmsDucked < rmsNormal * 0.70)
     }
+
+    @Test fun releaseEqSmoothlyDecaysToNeutralAndReturnsToBypass() {
+        val proc = processor(1)
+        proc.updateIncomingEq(0.2f, AutomixTransitionTool.BASS_SWAP_DROP)
+        process(proc, ShortArray(4800) { (sin(2 * PI * 100 * it / 48_000) * 16000).toInt().toShort() })
+        proc.releaseEq()
+        process(proc, ShortArray(48_000) { 0 })
+        val samples = shortArrayOf(Short.MIN_VALUE, Short.MAX_VALUE, -1, 0, 1, 12345)
+        assertArrayEquals(samples, process(proc, samples))
+    }
+
+    @Test fun vinylBrakeLpfSweepsBelow240HzFloor() {
+        val brake = processor(1).apply { updateOutgoingEq(0.98f, AutomixTransitionTool.VINYL_BRAKE) }
+        val bassSwap = processor(1).apply { updateOutgoingEq(0.98f, AutomixTransitionTool.BASS_SWAP_DROP) }
+        val warmup = ShortArray(4800) { 0 }
+        process(brake, warmup)
+        process(bassSwap, warmup)
+        val tone500Hz = ShortArray(4800) { (sin(2 * PI * 500 * it / 48_000) * 16000).toInt().toShort() }
+        val outBrake = process(brake, tone500Hz)
+        val outBassSwap = process(bassSwap, tone500Hz)
+        val rmsBrake = kotlin.math.sqrt(outBrake.takeLast(2000).map { it.toDouble() * it }.average())
+        val rmsBassSwap = kotlin.math.sqrt(outBassSwap.takeLast(2000).map { it.toDouble() * it }.average())
+        assertTrue("Vinyl brake LPF (~120 Hz) should attenuate 500 Hz more than bass swap (260 Hz)",
+            rmsBrake < rmsBassSwap * 0.65)
+    }
 }

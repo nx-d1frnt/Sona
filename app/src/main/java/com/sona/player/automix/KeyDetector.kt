@@ -48,9 +48,10 @@ data class MusicalKey(val tonic: Int, val minor: Boolean, val confidence: Float)
  * contribute to chroma, eliminating broadband noise and skirt smear.
  */
 internal object KeyDetector {
-    private const val FFT_SIZE = 4096 // ~3.9 Hz bins at 16 kHz
+    private const val FFT_SIZE = 8192 // ~1.95 Hz bins at 16 kHz
     private const val HOP = 4096
-    private const val MIN_HZ = 130.81 // C3: below this, 3.9 Hz bins approach or exceed a semitone (~7.3 Hz)
+    private const val MIN_HZ = 65.41 // C2: include bassline root notes
+    private const val BASS_CEILING_HZ = 261.63 // C4: emphasize bass/root region
     private const val MAX_HZ = 2_100.0
 
     private val MAJOR = doubleArrayOf(5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0)
@@ -102,7 +103,7 @@ internal object KeyDetector {
                 val delta = if (abs(denom) > 1e-9) (0.5 * (prev - next) / denom).coerceIn(-0.5, 0.5) else 0.0
                 val freq = (bin + delta) * binHz
                 midiList[count] = 69.0 + 12.0 * ln(freq / 440.0) / ln(2.0)
-                weightList[count] = mag
+                weightList[count] = if (freq < BASS_CEILING_HZ) mag * 1.35 else mag
                 count++
             }
             if (count > 0) {
@@ -157,15 +158,24 @@ internal object KeyDetector {
     fun estimate(chroma: DoubleArray, frames: Int): MusicalKey? {
         if (frames < 20 || chroma.sum() <= 1e-9) return null
         var best = -2.0
+        var secondBest = -2.0
         var bestIndex = -1
         for (index in 0 until 24) {
             val profile = if (index < 12) MAJOR else MINOR
             val tonic = index % 12
             val r = pearson(chroma) { pc -> profile[(pc - tonic + 12) % 12] }
-            if (r > best) { best = r; bestIndex = index }
+            if (r > best) {
+                secondBest = best
+                best = r
+                bestIndex = index
+            } else if (r > secondBest) {
+                secondBest = r
+            }
         }
         if (bestIndex < 0 || best < 0.3) return null
-        val confidence = ((best - 0.3) / 0.5).toFloat().coerceIn(0f, 1f)
+        val absFit = ((best - 0.3) / 0.5).coerceIn(0.0, 1.0)
+        val margin = ((best - secondBest) / 0.12).coerceIn(0.0, 1.0)
+        val confidence = (absFit * (0.4 + 0.6 * margin)).toFloat().coerceIn(0f, 1f)
         return MusicalKey.fromIndex(bestIndex, confidence)
     }
 

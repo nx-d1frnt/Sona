@@ -25,6 +25,11 @@ class VocalDetectorDiagnostics : Instrumentation() {
         val report = StringBuilder()
         try {
             runBlocking {
+                if (arguments.getString("regression") == "true") {
+                    report.append(VocalDetectorRegression.run(targetContext,
+                        arguments.getString("songIds")!!.substringBefore(',').toLong()))
+                    return@runBlocking
+                }
                 if (arguments.getString("benchmark") == "true") {
                     report.append(VocalInferenceBenchmark.run(targetContext,
                         arguments.getString("songIds")!!.substringBefore(',').toLong()))

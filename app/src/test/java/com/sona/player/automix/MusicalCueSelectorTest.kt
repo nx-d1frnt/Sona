@@ -52,13 +52,10 @@ class MusicalCueSelectorTest {
         assertNull(MusicalCueSelector.nextBeatForStart(track, 290_000, 290_100))
     }
 
-    @Test fun modelScoreIncludesSingingAndRapAndDoesNotCountGenericMusic() {
-        val scores = FloatArray(521)
-        scores[132] = 0.99f // generic Music is not evidence of vocals
-        assertEquals(0f, YamnetVocalDetector.vocalScore(scores), 0f)
-        scores[31] = 0.8f // rap
-        assertEquals(0.8f, YamnetVocalDetector.vocalScore(scores), 0f)
-        scores[24] = 0.95f // singing
-        assertEquals(0.95f, YamnetVocalDetector.vocalScore(scores), 0f)
+    @Test fun modelScoreIncludesSpeechAndSingingAndIgnoresNonFinite() {
+        assertEquals(0f, VocalDetector.frameVocalScore(0f, 0f), 0f)
+        assertEquals(0.8f, VocalDetector.frameVocalScore(0.8f, 0.2f), 0f)
+        assertEquals(0.95f, VocalDetector.frameVocalScore(0.1f, 0.95f), 0f)
+        assertEquals(1f, VocalDetector.frameVocalScore(Float.NaN, 1.5f), 0f)
     }
 }

@@ -188,4 +188,95 @@ class SmartQueueQualityTest {
         assertNull(changedQueueRange(before, before, 0, 0))
     }
 
+    @Test fun sessionSeedIsStableAndNewSessionsVaryNearTies() {
+        val queue = (1L..7L).map { song(it) }
+        val analyses = queue.associate { it.id to analysis(it.id) }
+        fun selected(seed: Long) = AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!,
+            queue, 0, { analyses[it] }, session = SmartShuffleSession(seed))!!.song.id
+        assertEquals(selected(1234L), selected(1234L))
+        assertTrue((0L..7L).map(::selected).toSet().size > 1)
+    }
+
+    @Test fun recentPlayCooldownIsSoftAndNeverDropsSongs() {
+        val queue = (1L..5L).map { song(it) }
+        val analyses = queue.associate { it.id to analysis(it.id) }
+        val session = SmartShuffleSession(123L, setOf(2L, 3L, 4L))
+        val ordered = AutomixQueueSelector.buildSmartQueue(queue, 0, { analyses[it] }, session = session)
+        assertEquals(5L, ordered[1].id)
+        assertEquals(queue.map { it.id }.sorted(), ordered.map { it.id }.sorted())
+        val allRecent = session.copy(recentlyPlayedIds = queue.map { it.id }.toSet())
+        assertNotNull(AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!, queue,
+            0, { analyses[it] }, session = allRecent))
+    }
+
+    @Test fun alternateVersionIsDeferredWhenAnotherSongIsAvailable() {
+        val queue = (1L..3L).map { song(it) }
+        fun metadata(song: Song, field: String, value: String) {
+            Song::class.java.getDeclaredField(field).apply { isAccessible = true; set(song, value) }
+        }
+        for (song in queue) metadata(song, "artist", "Artist")
+        metadata(queue[0], "title", "Song Name")
+        metadata(queue[1], "title", "Song Name (Remastered)")
+        metadata(queue[2], "title", "Another Song")
+        val analyses = queue.associate { it.id to analysis(it.id) }
+        val match = AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!, queue, 0, { analyses[it] })!!
+        assertEquals(3L, match.song.id)
+    }
+
+    @Test fun sessionAndPreferencesProduceSameChainAcrossBatchesAndRespectLocks() {
+        val queue = (1L..50L).map { song(it) }
+        val analyses = queue.associate { it.id to analysis(it.id) }
+        val session = SmartShuffleSession(9876L, setOf(2L, 7L, 12L))
+        val preferences = AutomixPreferences(transitionDurationMs = 4000L, energyMatching = false)
+        val locks = setOf(4L, 5L)
+        val expected = AutomixQueueSelector.buildSmartQueue(queue, 0, { analyses[it] }, locks,
+            preferences = preferences, session = session)
+        var actual = queue
+        var entry = 0L
+        var cursor = 0
+        while (cursor < actual.lastIndex) {
+            val count = minOf(8, actual.lastIndex - cursor)
+            actual = AutomixQueueSelector.buildSmartQueue(actual, cursor, { analyses[it] }, locks,
+                entryPositionMs = entry, maxLinks = count, preferences = preferences, session = session)
+            for (index in cursor until cursor + count) {
+                entry = TransitionPlanner.plan(analyses[actual[index].id]!!, analyses[actual[index + 1].id]!!,
+                    AutomixMode.AUTO_DJ, entryPositionMs = entry, preferences = preferences).cueInMs
+            }
+            cursor += count
+        }
+        assertEquals(expected, actual)
+        assertEquals(queue.map { it.id }.sorted(), actual.map { it.id }.sorted())
+        val lockedStart = actual.indexOfFirst { it.id == 4L }
+        assertEquals(listOf(4L, 5L, 6L), actual.drop(lockedStart).take(3).map { it.id })
+    }
+
+    @Test fun featuredArtistAndSameAlbumAreDeferredWhenAlternativesExist() {
+        fun songWithMeta(id: Long, artist: String, album: String): Song {
+            val s = song(id)
+            Song::class.java.getDeclaredField("artist").apply { isAccessible = true; set(s, artist) }
+            Song::class.java.getDeclaredField("album").apply { isAccessible = true; set(s, album) }
+            Song::class.java.getDeclaredField("title").apply { isAccessible = true; set(s, "Title $id") }
+            return s
+        }
+        val queue = listOf(
+            songWithMeta(1L, "Artist A", "Album 1"),
+            songWithMeta(2L, "Artist A feat. Guest", "Album 2"),
+            songWithMeta(3L, "Artist B", "Album 1"),
+            songWithMeta(4L, "Artist C", "Album 3")
+        )
+        val analyses = queue.associate { it.id to analysis(it.id) }
+        val match = AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!, queue, 0, { analyses[it] })!!
+        assertEquals(4L, match.song.id)
+    }
+
+    @Test fun stratifiedSamplingFindsDistantBetterTrackBeyondWindow25() {
+        val queue = (1L..40L).map { song(it) }
+        val analyses = queue.associate {
+            val bpm = if (it.id == 1L || it.id == 36L) 120f else 170f
+            it.id to analysis(it.id, bpm)
+        }
+        val match = AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!, queue, 0, { analyses[it] })!!
+        assertEquals(36L, match.song.id)
+    }
+
 }

@@ -15,7 +15,8 @@ internal object MidTrackTransitionDetector {
         frameDurationMs: Long,
         estimatedBpm: Float,
         durationMs: Long,
-        mixOutMs: Long
+        mixOutMs: Long,
+        bassFrames: FloatArray? = null
     ): Result {
         val minMidMs = (durationMs * 0.50f).toLong().coerceAtLeast(20_000L)
         val maxMidMs = (durationMs * 0.67f).toLong()
@@ -30,21 +31,25 @@ internal object MidTrackTransitionDetector {
         val numBlocks = coreFrames.size / blockSize
         if (numBlocks < 8) return Result((minMidMs + maxMidMs) / 2L)
 
+        val useBass = bassFrames != null && bassFrames.size == coreFrames.size
         val blockRms = FloatArray(numBlocks)
         val blockGroove = FloatArray(numBlocks)
         for (b in 0 until numBlocks) {
             var rmsSum = 0f
+            var bassSum = 0f
             var fluxSum = 0f
             val offset = b * blockSize
             for (k in 0 until blockSize) {
                 val cur = coreFrames[offset + k]
                 val prev = if (offset + k > 0) coreFrames[offset + k - 1] else cur
                 rmsSum += cur
+                if (useBass) bassSum += bassFrames!![offset + k]
                 if (cur > prev) fluxSum += (cur - prev)
             }
             blockRms[b] = rmsSum / blockSize
-            // Combine sustained RMS energy + percussive transient flux
-            blockGroove[b] = blockRms[b] * 0.60f + (fluxSum / blockSize) * 2.0f
+            val blockBass = if (useBass) bassSum / blockSize else 0f
+            // Combine sustained RMS energy, percussive transient flux, and sub/bass presence
+            blockGroove[b] = blockRms[b] * 0.60f + (fluxSum / blockSize) * 2.0f + blockBass * 0.55f
         }
 
         val maxGroove = (blockGroove.maxOrNull() ?: 0.1f).coerceAtLeast(0.01f)

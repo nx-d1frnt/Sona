@@ -189,7 +189,9 @@ data class TrackAnalysis(
     fun effectiveCueInMs(
         mode: AutomixMode,
         outgoingEnergy: Float = 0.6f,
-        outgoingAnalysis: TrackAnalysis? = null
+        outgoingAnalysis: TrackAnalysis? = null,
+        overlapMs: Long? = null,
+        avoidVocalClash: Boolean = true
     ): Long {
         val resolvedMode = outgoingAnalysis?.resolveEffectiveMode(mode, this) ?: mode
         val base = when {
@@ -199,20 +201,21 @@ data class TrackAnalysis(
                 deepCueInMs > cueInMs + 3500L -> deepCueInMs
             else -> cueInMs
         }
-        val overlap = if (resolvedMode == AutomixMode.QUICK_MID_MIX) 8500L
+        val overlap = overlapMs ?: if (resolvedMode == AutomixMode.QUICK_MID_MIX) 8500L
             else outgoingAnalysis?.crossfadeDurationMs ?: 10_500L
         if (mode == AutomixMode.AUTO_DJ && outgoingAnalysis != null) {
             val position = outgoingAnalysis.autoMidCue() ?: outgoingAnalysis.mixOutMs
             val voice = MusicalCueSelector.vocalRisk(outgoingAnalysis, position, position + 3000L)
-            return MusicalCueSelector.djIncoming(this, base, overlap, outgoingVoice = voice ?: 0.65f)
+            return MusicalCueSelector.djIncoming(this, base, overlap, outgoingVoice = if (avoidVocalClash) voice ?: 0.65f else 0f)
         }
-        return MusicalCueSelector.incoming(this, base, overlap)
+        return MusicalCueSelector.incoming(this, base, overlap, avoidVocalClash)
     }
 
     /**
      * Returns the active mix-out timestamp in milliseconds for the chosen [AutomixMode].
      */
-    fun effectiveMixOutMs(mode: AutomixMode, nextAnalysis: TrackAnalysis? = null): Long {
+    fun effectiveMixOutMs(mode: AutomixMode, nextAnalysis: TrackAnalysis? = null,
+                          overlapMs: Long? = null, avoidVocalClash: Boolean = true): Long {
         val resolved = resolveEffectiveMode(mode, nextAnalysis)
         val early = resolved == AutomixMode.QUICK_MID_MIX
         val base = if (early && mode == AutomixMode.AUTO_DJ) autoMidCue() ?: midMixOutMs
@@ -220,7 +223,7 @@ data class TrackAnalysis(
         if (early && mode == AutomixMode.AUTO_DJ) return base
         // Explicit Mid DJ retains its broad search range; AUTO keeps the conservative minimum.
         if (early && mode == AutomixMode.QUICK_MID_MIX) return base
-        return MusicalCueSelector.outgoing(this, base, if (early) 8500L else crossfadeDurationMs, early)
+        return MusicalCueSelector.outgoing(this, base, overlapMs ?: if (early) 8500L else crossfadeDurationMs, early, avoidVocalClash)
 
     }
 
@@ -289,6 +292,7 @@ data class SavedTransition(
  * Live state of an active or upcoming Automix transition and preserved queue transition chain.
  */
 data class AutomixTransitionState(
+    val preferences: AutomixPreferences = AutomixPreferences(),
     val entryPositionMs: Long = 0L,
     val playedMs: Long = 0L,
     val manualSeek: Boolean = false,

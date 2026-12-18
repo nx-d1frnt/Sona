@@ -2,7 +2,7 @@ package com.sona.player.automix
 
 /** Converts model confidence into estimated activity coverage over measured audio only. */
 internal object VocalActivity {
-    const val VERSION = 2
+    const val VERSION = 5
     // Relative music vocal evidence and YAMNet speech confidence are hints, not probabilities.
     private const val ACTIVITY_THRESHOLD = 0.5f
 

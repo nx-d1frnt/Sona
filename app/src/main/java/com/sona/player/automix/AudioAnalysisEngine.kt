@@ -6,9 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -31,19 +29,28 @@ import kotlin.math.roundToInt
 class AudioAnalysisEngine(private val context: Context) {
 
     private val dbHelper = AnalysisDatabaseHelper(context)
-    @Volatile private var vocalDetector: YamnetVocalDetector? = null
-    private val vocalDetectorMutex = Mutex()
+    // Pool of independent interpreters. A single shared instance serialized every parallel track
+    // behind one model run (vocal inference dominates analysis time), leaving cores idle.
+    private val vocalDetectorSlots = Semaphore(VOCAL_DETECTORS)
+    private val idleVocalDetectors = java.util.concurrent.ConcurrentLinkedQueue<VocalDetector>()
 
-    suspend fun releaseVocalDetector() = vocalDetectorMutex.withLock {
-        vocalDetector?.close()
-        vocalDetector = null
+    // Waiting for every slot guarantees no interpreter is in use while it is closed.
+    suspend fun releaseVocalDetector() {
+        repeat(VOCAL_DETECTORS) { vocalDetectorSlots.acquire() }
+        try {
+            while (true) idleVocalDetectors.poll()?.close() ?: break
+        } finally {
+            repeat(VOCAL_DETECTORS) { vocalDetectorSlots.release() }
+        }
     }
 
-    // Creation, inference and release share a lock: service shutdown must not close
-    // either interpreter while a parallel track is still using it.
-    private suspend fun analyzeVocals(window: AudioWindow): List<VocalSection> = vocalDetectorMutex.withLock {
-        val detector = vocalDetector ?: YamnetVocalDetector(context).also { vocalDetector = it }
-        detector.analyze(window)
+    private suspend fun analyzeVocals(window: AudioWindow): List<VocalSection> = vocalDetectorSlots.withPermit {
+        val detector = idleVocalDetectors.poll() ?: VocalDetector(context, VOCAL_THREADS)
+        try {
+            detector.analyze(window)
+        } finally {
+            idleVocalDetectors.add(detector)
+        }
     }
 
     private val windowDecoder = AudioWindowDecoder(context)
@@ -55,6 +62,11 @@ class AudioAnalysisEngine(private val context: Context) {
     private val cacheSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var pendingSave: kotlinx.coroutines.Job? = null
     suspend fun flushPendingWrites() { pendingSave?.join() }
+
+    private companion object {
+        const val VOCAL_DETECTORS = 2
+        val VOCAL_THREADS = maxOf(2, Runtime.getRuntime().availableProcessors() / VOCAL_DETECTORS / 2)
+    }
 
     init {
         loadCacheFromDisk()
@@ -196,12 +208,18 @@ class AudioAnalysisEngine(private val context: Context) {
                 vocalMs += android.os.SystemClock.elapsedRealtime() - beforeVocals
             }
         )
+        if (windows.size < 3) {
+            return createFallbackAnalysis(song)
+        }
         val intro = windows[0]
         val core = windows[1]
         val outro = windows[2]
         val introFrames = intro.rmsEnvelope(25)
+        val introBass = intro.bassEnvelope(25)
         val coreFrames = core.rmsEnvelope(25)
+        val coreBass = core.bassEnvelope(25)
         val outroFrames = outro.rmsEnvelope(40)
+        val outroBass = outro.bassEnvelope(40)
         android.util.Log.i("SonaAnalysisPerf", "song=${song.id} decodeMs=$decodeMs beatMs=$beatMs keyMs=$keyMs vocalMs=$vocalMs wallMs=${android.os.SystemClock.elapsedRealtime()-startedAt}")
         if (coreFrames.isEmpty()) {
             return createFallbackAnalysis(song)
@@ -214,7 +232,7 @@ class AudioAnalysisEngine(private val context: Context) {
         // Preserve the tempo detector's existing octave prior independently of the new energy scale.
         val coreLevelPrior = ((20f * log10(avgRms.coerceAtLeast(0.0005f)) + 38f) / 32f)
             .coerceIn(0.12f, 0.98f)
-        val measuredBpm = beats.firstOrNull { it.startMs == core.startMs && it.confidence >= 0.65f }?.bpm
+        val measuredBpm = selectTrackBpm(beats, core.startMs)
         val estimatedBpm = measuredBpm ?: estimateBpmFromEnvelope(
             envelope = coreFrames,
             envelopeHz = 40f,
@@ -236,6 +254,7 @@ class AudioAnalysisEngine(private val context: Context) {
         // Enters away from 0:00 whenever a track has a slow/ambient/beatless intro, aligning the beat drop with the Bass Swap!
         val (cueInMs, deepCueInMs) = findSmartEntryPoints(
             introFrames = introFrames,
+            introBass = introBass,
             frameDurationMs = 25L,
             avgCoreRms = avgRms,
             peakCoreRms = peakRms,
@@ -247,6 +266,7 @@ class AudioAnalysisEngine(private val context: Context) {
         // 6. Compute Structural Outro Phrase Mix-Out point (70%..90% of track, adapting per song)
         val mixOutMs = findOutroTransitionPoint(
             outroFrames = outroFrames,
+            outroBass = outroBass,
             outroStartMs = outro.startMs,
             frameDurationMs = 40L,
             avgCoreRms = avgRms,
@@ -262,7 +282,8 @@ class AudioAnalysisEngine(private val context: Context) {
             frameDurationMs = 25L,
             estimatedBpm = estimatedBpm,
             durationMs = durationMs,
-            mixOutMs = mixOutMs
+            mixOutMs = mixOutMs,
+            bassFrames = coreBass
         )
 
         val key = KeyDetector.estimate(chroma, chromaFrames)
@@ -298,6 +319,7 @@ class AudioAnalysisEngine(private val context: Context) {
      */
     private fun findSmartEntryPoints(
         introFrames: FloatArray,
+        introBass: FloatArray,
         frameDurationMs: Long,
         avgCoreRms: Float,
         peakCoreRms: Float,
@@ -321,22 +343,26 @@ class AudioAnalysisEngine(private val context: Context) {
         val blockOnset = FloatArray(numBlocks)
         val blockGroove = FloatArray(numBlocks)
 
+        val useBass = introBass.size == introFrames.size
         for (b in 0 until numBlocks) {
             var rmsSum = 0f
+            var bassSum = 0f
             var fluxSum = 0f
             val startIdx = b * framesPerBlock
             for (k in 0 until framesPerBlock) {
                 val cur = introFrames[startIdx + k]
                 val prev = if (startIdx + k > 0) introFrames[startIdx + k - 1] else cur
                 rmsSum += cur
+                if (useBass) bassSum += introBass[startIdx + k]
                 if (cur > prev) {
                     fluxSum += (cur - prev)
                 }
             }
             blockRms[b] = rmsSum / framesPerBlock
             blockOnset[b] = fluxSum / framesPerBlock
-            // Combined groove intensity: weights percussive transient punch heavily so beatless pads score low
-            blockGroove[b] = blockRms[b] * 0.55f + blockOnset[b] * 2.2f
+            val blockBass = if (useBass) bassSum / framesPerBlock else 0f
+            // Combined groove intensity: weights percussive transient punch and bass presence so beatless pads score low
+            blockGroove[b] = blockRms[b] * 0.55f + blockOnset[b] * 2.2f + blockBass * 0.50f
         }
 
         val maxIntroGroove = (blockGroove.maxOrNull() ?: avgCoreRms).coerceAtLeast(0.02f)
@@ -417,6 +443,7 @@ class AudioAnalysisEngine(private val context: Context) {
      */
     private fun findOutroTransitionPoint(
         outroFrames: FloatArray,
+        outroBass: FloatArray,
         outroStartMs: Long,
         frameDurationMs: Long,
         avgCoreRms: Float,
@@ -434,20 +461,24 @@ class AudioAnalysisEngine(private val context: Context) {
         val numBlocks = outroFrames.size / framesPerBlock
         if (numBlocks < 8) return maxMixOut
 
+        val useBass = outroBass.size == outroFrames.size
         val blockRms = FloatArray(numBlocks)
         val blockGroove = FloatArray(numBlocks)
         for (b in 0 until numBlocks) {
             var rmsSum = 0f
+            var bassSum = 0f
             var fluxSum = 0f
             val offset = b * framesPerBlock
             for (k in 0 until framesPerBlock) {
                 val cur = outroFrames[offset + k]
                 val prev = if (offset + k > 0) outroFrames[offset + k - 1] else cur
                 rmsSum += cur
+                if (useBass) bassSum += outroBass[offset + k]
                 if (cur > prev) fluxSum += (cur - prev)
             }
             blockRms[b] = rmsSum / framesPerBlock
-            blockGroove[b] = blockRms[b] * 0.65f + (fluxSum / framesPerBlock) * 1.8f
+            val blockBass = if (useBass) bassSum / framesPerBlock else 0f
+            blockGroove[b] = blockRms[b] * 0.65f + (fluxSum / framesPerBlock) * 1.8f + blockBass * 0.55f
         }
 
         // 1. Find where audible groove ends (before final fade-out / trailing silence)
@@ -591,6 +622,24 @@ class AudioAnalysisEngine(private val context: Context) {
             keyAnalyzed = true, // Decode failed; don't retry the key pass forever
             durationMs = duration
         )
+    }
+
+    private fun selectTrackBpm(beats: List<BeatSection>, coreStartMs: Long): Float? {
+        val confident = beats.filter { it.confidence >= 0.65f && it.bpm.isFinite() && it.bpm > 0f }
+        if (confident.isEmpty()) return null
+        confident.firstOrNull { it.startMs == coreStartMs }?.let { return it.bpm }
+        val anchor = confident.maxByOrNull { it.confidence }?.bpm ?: return null
+        val aligned = confident.map { section ->
+            val halfDiff = abs(section.bpm * 0.5f - anchor)
+            val dblDiff = abs(section.bpm * 2f - anchor)
+            val directDiff = abs(section.bpm - anchor)
+            when {
+                dblDiff < directDiff && section.bpm * 2f <= 180f -> section.bpm * 2f
+                halfDiff < directDiff && section.bpm * 0.5f >= 70f -> section.bpm * 0.5f
+                else -> section.bpm
+            }
+        }
+        return aligned.average().toFloat()
     }
 
     private fun fallbackBpmForId(songId: Long): Float {

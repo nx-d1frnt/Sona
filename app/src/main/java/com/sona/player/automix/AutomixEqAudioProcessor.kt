@@ -7,10 +7,14 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Stereo DJ DSP engine for Sona's Automix:
@@ -30,9 +34,12 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var targetBassCut: Float = 0f
 
-    // Low-pass cutoff frequency in Hz (20000 Hz = open, 240 Hz = deep underwater filter sweep)
+    // Low-pass cutoff frequency in Hz (20000 Hz = open, 80 Hz = deep underwater filter sweep)
     @Volatile
     private var targetLpfCutoffHz: Float = 20000f
+
+    @Volatile
+    private var targetLpfQ: Float = 0.7071f
 
     // High-pass cut amount (0.0f = off, 0.90f = crisp DJ high-pass tension riser)
     @Volatile
@@ -75,19 +82,90 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
     }
 
     private var currentBassCut: Float = 0f
-    private var currentLpfAlpha: Float = 1f
+    private var currentLpfCutoffHz: Float = 20000f
+    private var currentLpfQ: Float = 0.7071f
     private var currentHpfMix: Float = 0f
     private var currentEchoMix: Float = 0f
     private var currentVocalDuck: Float = 0f
+    private var processedFrames: Long = 0L
 
-    // 2-pole cascaded RC filter states per channel (Left = 0, Right = 1)
-    private val lpfStage1 = FloatArray(2)
-    private val lpfStage2 = FloatArray(2)
-    private val bassStage1 = FloatArray(2)
-    private val bassStage2 = FloatArray(2)
-    private val hpfStage1 = FloatArray(2)
-    private val vocalLow = FloatArray(2)
-    private val vocalHigh = FloatArray(2)
+    private class Biquad {
+        var b0 = 1f; var b1 = 0f; var b2 = 0f; var a1 = 0f; var a2 = 0f
+        private val z1 = FloatArray(2)
+        private val z2 = FloatArray(2)
+
+        fun setUnity() {
+            b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
+        }
+
+        fun resetState() {
+            z1[0] = 0f; z1[1] = 0f
+            z2[0] = 0f; z2[1] = 0f
+        }
+
+        fun setLowPass(sampleRate: Float, cutoffHz: Float, q: Float) {
+            val w0 = 2.0 * PI * cutoffHz / sampleRate
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+            val a0 = 1.0 + alpha
+            b0 = ((1.0 - cosW0) * 0.5 / a0).toFloat()
+            b1 = ((1.0 - cosW0) / a0).toFloat()
+            b2 = b0
+            a1 = (-2.0 * cosW0 / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+        }
+
+        fun setHighPass(sampleRate: Float, cutoffHz: Float, q: Float = 0.7071f) {
+            val w0 = 2.0 * PI * cutoffHz / sampleRate
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+            val a0 = 1.0 + alpha
+            b0 = ((1.0 + cosW0) * 0.5 / a0).toFloat()
+            b1 = (-(1.0 + cosW0) / a0).toFloat()
+            b2 = b0
+            a1 = (-2.0 * cosW0 / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+        }
+
+        fun setLowShelf(sampleRate: Float, freqHz: Float, gainDb: Float) {
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * freqHz / sampleRate
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / 2.0 * sqrt(2.0)
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+            val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
+            b0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha) / a0).toFloat()
+            b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0) / a0).toFloat()
+            b2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0).toFloat()
+            a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0) / a0).toFloat()
+            a2 = (((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0).toFloat()
+        }
+
+        fun setPeaking(sampleRate: Float, freqHz: Float, q: Float, gainDb: Float) {
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * freqHz / sampleRate
+            val cosW0 = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+            val a0 = 1.0 + alpha / a
+            b0 = ((1.0 + alpha * a) / a0).toFloat()
+            b1 = (-2.0 * cosW0 / a0).toFloat()
+            b2 = ((1.0 - alpha * a) / a0).toFloat()
+            a1 = (-2.0 * cosW0 / a0).toFloat()
+            a2 = ((1.0 - alpha / a) / a0).toFloat()
+        }
+
+        fun process(ch: Int, x: Float): Float {
+            val y = b0 * x + z1[ch]
+            z1[ch] = b1 * x - a1 * y + z2[ch]
+            z2[ch] = b2 * x - a2 * y
+            return y
+        }
+    }
+
+    private val lpfBiquad = Biquad()
+    private val bassBiquad = Biquad()
+    private val vocalBiquad = Biquad()
+    private val hpfBiquad = Biquad()
 
     // Sized on the audio thread for up to 1 second of tempo-synced delay at the actual rate.
     private var delayFrames = 16384
@@ -111,6 +189,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         targetDryMix = 1f
         targetEchoFeed = 1f
         echoOutActive = tool == AutomixTransitionTool.ECHO_OUT
+        targetLpfQ = if (tool == AutomixTransitionTool.FILTER_ECHO_WASH) 1.45f else 0.7071f
 
         targetVocalDuck = if (vocalDucking) {
             when {
@@ -267,6 +346,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         targetDryMix = 1f
         targetEchoFeed = 1f
         echoOutActive = false
+        targetLpfQ = 0.7071f
 
         when (tool) {
             AutomixTransitionTool.VOCAL_HANDOFF, AutomixTransitionTool.BEAT_CUT,
@@ -335,18 +415,26 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
     }
 
     /**
-     * Resets transition effects while keeping persistent per-track normalization.
+     * Smoothly releases transition effects back to neutral without resetting active audio state.
      */
-    fun resetEq() {
+    fun releaseEq() {
         isDspActive = false
         targetBassCut = 0f
         targetLpfCutoffHz = 20000f
+        targetLpfQ = 0.7071f
         targetHighPassMix = 0f
         targetEchoMix = 0f
         targetVocalDuck = 0f
         targetDryMix = 1f
         targetEchoFeed = 1f
         echoOutActive = false
+    }
+
+    /**
+     * Resets transition effects while keeping persistent per-track normalization.
+     */
+    fun resetEq() {
+        releaseEq()
         // Normalization is a persistent track level, independent of transition EQ reset.
         // Mutable filter/delay history belongs to the audio thread.
         resetRequested = true
@@ -354,20 +442,19 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
 
     private fun resetSignalState() {
         currentBassCut = 0f
-        currentLpfAlpha = 1f
+        currentLpfCutoffHz = 20000f
+        currentLpfQ = 0.7071f
         currentHpfMix = 0f
         currentEchoMix = 0f
         currentVocalDuck = 0f
         currentDryMix = 1f
+        processedFrames = 0L
         limiterGain = 1f
         echoTailPending = false
-        lpfStage1[0] = 0f; lpfStage1[1] = 0f
-        lpfStage2[0] = 0f; lpfStage2[1] = 0f
-        bassStage1[0] = 0f; bassStage1[1] = 0f
-        bassStage2[0] = 0f; bassStage2[1] = 0f
-        hpfStage1[0] = 0f; hpfStage1[1] = 0f
-        vocalLow[0] = 0f; vocalLow[1] = 0f
-        vocalHigh[0] = 0f; vocalHigh[1] = 0f
+        lpfBiquad.setUnity(); lpfBiquad.resetState()
+        bassBiquad.setUnity(); bassBiquad.resetState()
+        vocalBiquad.setUnity(); vocalBiquad.resetState()
+        hpfBiquad.setUnity(); hpfBiquad.resetState()
         echoLpL = 0f; echoLpR = 0f
         echoBufferL.fill(0f)
         echoBufferR.fill(0f)
@@ -395,12 +482,12 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         // Fast bit-perfect bypass when not in an active transition
         if (!isDspActive &&
             currentBassCut < 0.005f &&
-            currentLpfAlpha > 0.985f &&
+            currentLpfCutoffHz > 19500f && targetLpfCutoffHz > 19500f &&
             currentHpfMix < 0.005f &&
             currentEchoMix < 0.005f &&
             currentVocalDuck < 0.005f && targetVocalDuck < 0.005f &&
             abs(normalization.gain - 1f) < 0.0001f && abs(currentNormalizationGain - 1f) < 0.0001f &&
-            limiterGain > 0.9999f && targetDryMix > 0.9999f
+            limiterGain > 0.9999f && currentDryMix > 0.9999f && targetDryMix > 0.9999f
         ) {
             val outputBuffer = replaceOutputBuffer(remaining)
             outputBuffer.put(inputBuffer)
@@ -420,29 +507,10 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         inputBuffer.order(ByteOrder.nativeOrder())
 
         val sampleRate = inputAudioFormat.sampleRate.toFloat().coerceAtLeast(8000f)
-
-        // 1. Sub-bass 2-pole crossover alpha (~240 Hz)
-        val wcBass = (2.0 * PI * 240.0).toFloat()
-        val bassAlpha = (wcBass / (wcBass + sampleRate)).coerceIn(0.005f, 0.25f)
-
-        // 2. High-pass crossover alpha (~560 Hz)
-        val wcHpf = (2.0 * PI * 560.0).toFloat()
-        val hpfAlpha = (wcHpf / (wcHpf + sampleRate)).coerceIn(0.01f, 0.35f)
-
-        // 3. Target Low-Pass filter alpha from exponential cutoff frequency
-        val cutoffHz = targetLpfCutoffHz.coerceIn(240f, 20000f)
-        val targetAlpha = if (cutoffHz >= 17500f) {
-            1.0f
-        } else {
-            val wcLpf = (2.0 * PI * cutoffHz).toFloat()
-            (wcLpf / (wcLpf + sampleRate)).coerceIn(0.02f, 1.0f)
-        }
-
-        // 4. Vocal band crossover alphas (~800 Hz and ~3500 Hz)
-        val wcVocalLow = (2.0 * PI * 800.0).toFloat()
-        val vocalLowAlpha = (wcVocalLow / (wcVocalLow + sampleRate)).coerceIn(0.01f, 0.45f)
-        val wcVocalHigh = (2.0 * PI * 3500.0).toFloat()
-        val vocalHighAlpha = (wcVocalHigh / (wcVocalHigh + sampleRate)).coerceIn(0.05f, 0.85f)
+        val smoothAlpha = (1.0 - exp(-1.0 / (sampleRate * 0.006))).toFloat()
+        val echoLpAlpha = (1.0 - exp(-2.0 * PI * 2400.0 / sampleRate)).toFloat()
+        val targetCutoff = targetLpfCutoffHz.coerceIn(80f, 20000f)
+        val targetQ = targetLpfQ.coerceIn(0.5f, 3.0f)
 
         val delaySamples = (sampleRate * targetEchoDelayMs / 1000f).toInt().coerceIn(1, delayFrames - 1)
         val level = normalization
@@ -452,7 +520,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
             normalizationStep = if (normalizationFramesRemaining > 0L)
                 (level.gain - currentNormalizationGain) / normalizationFramesRemaining else 0f
         }
-        val limiterRelease = (1.0 - kotlin.math.exp(-1.0 / (sampleRate * 0.12))).toFloat()
+        val limiterRelease = (1.0 - exp(-1.0 / (sampleRate * 0.12))).toFloat()
         val dryTarget = targetDryMix
         val feedTarget = targetEchoFeed
 
@@ -462,24 +530,50 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         val targetDuck = targetVocalDuck
 
         for (frame in 0 until frameCount) {
-            currentBassCut += (targetCut - currentBassCut) * 0.004f
-            currentLpfAlpha += (targetAlpha - currentLpfAlpha) * 0.004f
-            currentHpfMix += (targetHpf - currentHpfMix) * 0.004f
-            currentEchoMix += (targetEcho - currentEchoMix) * 0.004f
-            currentVocalDuck += (targetDuck - currentVocalDuck) * 0.004f
-            currentDryMix += (dryTarget - currentDryMix) * 0.004f
+            currentBassCut += (targetCut - currentBassCut) * smoothAlpha
+            currentLpfCutoffHz += (targetCutoff - currentLpfCutoffHz) * smoothAlpha
+            currentLpfQ += (targetQ - currentLpfQ) * smoothAlpha
+            currentHpfMix += (targetHpf - currentHpfMix) * smoothAlpha
+            currentEchoMix += (targetEcho - currentEchoMix) * smoothAlpha
+            currentVocalDuck += (targetDuck - currentVocalDuck) * smoothAlpha
+            currentDryMix += (dryTarget - currentDryMix) * smoothAlpha
             if (normalizationFramesRemaining > 0L) {
                 currentNormalizationGain += normalizationStep
                 normalizationFramesRemaining--
                 if (normalizationFramesRemaining == 0L) currentNormalizationGain = level.gain
             } else currentNormalizationGain = level.gain
 
+            // Recompute biquad coefficients on a fixed sample-index cadence for buffer-boundary determinism.
+            if ((processedFrames and 31L) == 0L) {
+                if (currentLpfCutoffHz >= 19000f) {
+                    lpfBiquad.setUnity()
+                } else {
+                    lpfBiquad.setLowPass(sampleRate, currentLpfCutoffHz.coerceIn(80f, sampleRate * 0.45f), currentLpfQ)
+                }
+                if (currentBassCut < 0.002f) {
+                    bassBiquad.setUnity()
+                } else {
+                    bassBiquad.setLowShelf(sampleRate, 240f, -26f * currentBassCut)
+                }
+                if (currentVocalDuck < 0.002f) {
+                    vocalBiquad.setUnity()
+                } else {
+                    vocalBiquad.setPeaking(sampleRate, 1800f, 0.85f, -12f * (currentVocalDuck / 0.65f))
+                }
+                if (currentHpfMix < 0.002f) {
+                    hpfBiquad.setUnity()
+                } else {
+                    val hpfHz = (20.0 * 28.0.pow(currentHpfMix.toDouble())).toFloat().coerceAtMost(sampleRate * 0.45f)
+                    hpfBiquad.setHighPass(sampleRate, hpfHz)
+                }
+            }
+
             // Read delayed stereo samples for Ping-Pong Dub Echo
             val readIdx = (echoWritePos - delaySamples) and delayMask
             val delayedL = echoBufferL[readIdx]
             val delayedR = echoBufferR[readIdx]
-            echoLpL += 0.28f * (delayedL - echoLpL)
-            echoLpR += 0.28f * (delayedR - echoLpR)
+            echoLpL += echoLpAlpha * (delayedL - echoLpL)
+            echoLpR += echoLpAlpha * (delayedR - echoLpR)
 
             var processedL = 0f
             var processedR = 0f
@@ -491,35 +585,10 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
             for (ch in 0 until channels) {
                 val x = inputBuffer.short * (1f / 32768f)
 
-                // Stage A: 2-Pole Low-Pass DJ Filter Sweep (12 dB/oct warm roll-off)
-                val lp1 = lpfStage1[ch] + currentLpfAlpha * (x - lpfStage1[ch])
-                lpfStage1[ch] = lp1
-                val lp2 = lpfStage2[ch] + currentLpfAlpha * (lp1 - lpfStage2[ch])
-                lpfStage2[ch] = lp2
-
-                // Stage B: 2-Pole Sub-Bass & Kick Isolator (< 240 Hz)
-                val b1 = bassStage1[ch] + bassAlpha * (lp2 - bassStage1[ch])
-                bassStage1[ch] = b1
-                val subBass = bassStage2[ch] + bassAlpha * (b1 - bassStage2[ch])
-                bassStage2[ch] = subBass
-
-                // Stage Vocal: Smart Vocal Anti-Clash Ducking (~800 Hz .. 3500 Hz presence pocket)
-                val vl = vocalLow[ch] + vocalLowAlpha * (lp2 - vocalLow[ch])
-                vocalLow[ch] = vl
-                val vh = vocalHigh[ch] + vocalHighAlpha * (lp2 - vocalHigh[ch])
-                vocalHigh[ch] = vh
-                val vocalBand = vh - vl
-
-                // Subtract isolated bass according to DJ Bass Swap curve and duck vocal presence
-                var y = lp2 - (currentBassCut * subBass) - (currentVocalDuck * vocalBand)
-
-                // Stage C: High-Pass Filter (for incoming entry or outgoing Tension Riser)
-                val hpLp = hpfStage1[ch] + hpfAlpha * (y - hpfStage1[ch])
-                hpfStage1[ch] = hpLp
-                if (currentHpfMix > 0.005f) {
-                    val highPassed = y - hpLp
-                    y = y * (1f - currentHpfMix) + highPassed * currentHpfMix
-                }
+                val lp = lpfBiquad.process(ch, x)
+                val bassCut = bassBiquad.process(ch, lp)
+                val vocalDucked = vocalBiquad.process(ch, bassCut)
+                val y = hpfBiquad.process(ch, vocalDucked)
 
                 // Stage D: Add Stereo Ping-Pong Dub Echo Wash
                 val echoSignal = if (ch == 0) echoLpL else echoLpR
@@ -548,7 +617,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
             echoBufferL[echoWritePos] = (processedL * feedTarget + echoLpR * 0.38f).coerceIn(-1.0f, 1.0f)
             echoBufferR[echoWritePos] = (processedR * feedTarget + echoLpL * 0.38f).coerceIn(-1.0f, 1.0f)
             echoWritePos = (echoWritePos + 1) and delayMask
-
+            processedFrames++
         }
 
         // Consume any trailing odd bytes so DefaultAudioSink never stalls

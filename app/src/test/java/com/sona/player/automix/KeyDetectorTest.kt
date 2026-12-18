@@ -95,4 +95,27 @@ class KeyDetectorTest {
         assertNotNull(key)
         assertEquals("12B", key!!.camelotLabel) // 12B = E major
     }
+
+    @Test
+    fun detectsBassRegisterProgressionBelowC3() {
+        // C2 - G2 - A2 - F2 bassline (65..110 Hz) previously excluded by MIN_HZ=130.81
+        val window = tones(intArrayOf(36, 40, 43, 38, 41, 43, 48))
+        val chroma = DoubleArray(12)
+        val frames = KeyDetector.accumulate(window, chroma)
+        val key = KeyDetector.estimate(chroma, frames)
+        assertNotNull(key)
+        assertEquals(8, key!!.camelotNumber)
+    }
+
+    @Test
+    fun ambiguousRelativePairHasLowerConfidenceThanClearTonic() {
+        val clearChroma = doubleArrayOf(5.0, 0.2, 2.5, 0.2, 4.0, 2.0, 0.2, 4.8, 0.2, 1.5, 0.2, 2.5)
+        val tiedChroma = doubleArrayOf(4.2, 0.5, 3.0, 0.5, 4.0, 2.5, 0.5, 4.0, 0.5, 4.2, 0.5, 2.0)
+        val clearKey = requireNotNull(KeyDetector.estimate(clearChroma, 30))
+        val tiedKey = requireNotNull(KeyDetector.estimate(tiedChroma, 30))
+        assertTrue(
+            "clear=${clearKey.confidence} tied=${tiedKey.confidence}",
+            clearKey.confidence > tiedKey.confidence
+        )
+    }
 }

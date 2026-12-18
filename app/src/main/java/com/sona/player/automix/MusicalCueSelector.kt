@@ -33,17 +33,17 @@ internal object MusicalCueSelector {
         .filter { it.confidence >= 0.65f && positionMs in it.startMs..it.endMs && it.bpm.isFinite() && it.bpm > 0 }
         .maxByOrNull { it.confidence }
 
-    fun outgoing(track: TrackAnalysis, baseMs: Long, overlapMs: Long, early: Boolean): Long {
+    fun outgoing(track: TrackAnalysis, baseMs: Long, overlapMs: Long, early: Boolean, avoidVocalClash: Boolean = true): Long {
         val minimum = if (early) max(90_000L, (track.durationMs * 0.52).toLong())
             else (track.durationMs * 0.70).toLong()
         val lower = max(minimum, baseMs - 1500L)
         val upper = min(baseMs + 4000L, track.durationMs - overlapMs - 500L)
-        return choose(track, baseMs, lower, upper, overlapMs, outgoing = true)
+        return choose(track, baseMs, lower, upper, overlapMs, outgoing = true, avoidVocalClash = avoidVocalClash)
     }
 
-    fun incoming(track: TrackAnalysis, baseMs: Long, overlapMs: Long): Long {
+    fun incoming(track: TrackAnalysis, baseMs: Long, overlapMs: Long, avoidVocalClash: Boolean = true): Long {
         return choose(track, baseMs, (baseMs - 1500L).coerceAtLeast(0L),
-            minOf(baseMs + 5000L, 24_000L, track.durationMs - overlapMs - 1000L), overlapMs, outgoing = false)
+            minOf(baseMs + 5000L, 24_000L, track.durationMs - overlapMs - 1000L), overlapMs, outgoing = false, avoidVocalClash = avoidVocalClash)
     }
 
     /** Shared entry bound: an outro decision must never turn into skipping half the next song. */
@@ -70,7 +70,7 @@ internal object MusicalCueSelector {
     }
 
     private fun choose(track: TrackAnalysis, baseMs: Long, lower: Long, upper: Long,
-                       overlapMs: Long, outgoing: Boolean): Long {
+                       overlapMs: Long, outgoing: Boolean, avoidVocalClash: Boolean): Long {
         if (upper < lower || track.vocalSections.isEmpty() && track.beatSections.isEmpty()) return baseMs
         val confidentSections = track.beatSections.filter { it.confidence >= 0.65f }
         val beats = confidentSections.flatMap { it.beatsMs }.filter { it in lower..upper }.toSet()
@@ -78,7 +78,7 @@ internal object MusicalCueSelector {
         val candidates = ((lower..upper step 500L).toList() + beats + baseMs).filter { it in lower..upper }
         return candidates.minByOrNull { cue ->
             val end = cue + (overlapMs * if (outgoing) 1.0 else 0.75).toLong()
-            val risk = vocalRisk(track, cue, end) ?: 0.5f
+            val risk = if (avoidVocalClash) vocalRisk(track, cue, end) ?: 0.5f else 0f
             val beatBonus = if (cue in beats) {
                 0.10f + if (risk < 0.25f && cue in downbeats) 0.04f else 0f
             } else 0f
@@ -103,11 +103,27 @@ internal object MusicalCueSelector {
         return if (relativeDiff <= 0.01f) ratios else 1f to 1f
     }
 
-    fun isMeasuredBeat(track: TrackAnalysis, positionMs: Long): Boolean =
-        beatSection(track, positionMs)?.beatsMs?.any { abs(it - positionMs) <= 60L } == true
+    private fun beatSectionForTiming(track: TrackAnalysis, positionMs: Long, minConfidence: Float = 0.45f): BeatSection? =
+        track.beatSections
+            .filter { it.confidence >= minConfidence && positionMs in it.startMs..it.endMs && it.bpm.isFinite() && it.bpm > 0 }
+            .maxByOrNull { it.confidence }
 
-    fun nextBeatForStart(track: TrackAnalysis, positionMs: Long, notBeforeMs: Long): Long? {
-        val section = beatSection(track, positionMs) ?: return null
+    fun isMeasuredBeat(track: TrackAnalysis, positionMs: Long): Boolean =
+        beatSectionForTiming(track, positionMs)?.beatsMs?.any { abs(it - positionMs) <= 60L } == true
+
+    fun isDownbeat(track: TrackAnalysis, positionMs: Long): Boolean =
+        beatSectionForTiming(track, positionMs)?.downbeatsMs?.any { abs(it - positionMs) <= 60L } == true
+
+    fun nextBeatForStart(
+        track: TrackAnalysis,
+        positionMs: Long,
+        notBeforeMs: Long,
+        preferDownbeat: Boolean = false
+    ): Long? {
+        val section = beatSectionForTiming(track, positionMs) ?: return null
+        if (preferDownbeat) {
+            section.downbeatsMs.firstOrNull { it >= notBeforeMs && it <= positionMs + 2200L }?.let { return it }
+        }
         return section.beatsMs.firstOrNull { it >= notBeforeMs && it <= positionMs + 1500L }
     }
 }

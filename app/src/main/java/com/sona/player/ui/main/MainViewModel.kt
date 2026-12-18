@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.sona.player.automix.AutomixMode
 import com.sona.player.automix.AutomixVibe
 import com.sona.player.automix.ShuffleMode
+import com.sona.player.automix.automixPreferences
 import com.sona.player.automix.SmartMixGenerator
 import com.sona.player.automix.TrackAnalysis
 import com.sona.player.data.model.Album
@@ -243,6 +244,7 @@ class MainViewModel(
                     analysisProvider = { playerManager.getCachedAnalysis(it) },
                     playStats = stats,
                     maxTracks = userSettings.automixPlaylistSize,
+                    preferences = userSettings.automixPreferences(),
                     dayEpoch = effectiveDay
                 )
             }
@@ -450,6 +452,7 @@ class MainViewModel(
             analysisProvider = { playerManager.getCachedAnalysis(it) },
             playStats = playStats.value,
             maxTracks = settings.value.automixPlaylistSize,
+            preferences = settings.value.automixPreferences(),
             dayEpoch = SmartMixGenerator.currentDayEpoch()
         )
         triggerMicroAnalysisIfNeeded(songs.size)
@@ -466,6 +469,7 @@ class MainViewModel(
             analysisProvider = { playerManager.getCachedAnalysis(it) },
             playStats = playStats.value,
             maxTracks = settings.value.automixPlaylistSize,
+            preferences = settings.value.automixPreferences(),
             dayEpoch = effectiveDay
         )
         _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, refreshed)
@@ -478,6 +482,7 @@ class MainViewModel(
             analysisProvider = { playerManager.getCachedAnalysis(it) },
             playStats = playStats.value,
             maxTracks = settings.value.automixPlaylistSize,
+            preferences = settings.value.automixPreferences(),
             dayEpoch = SmartMixGenerator.currentDayEpoch()
         )
         if (listToPlay.isEmpty()) return
@@ -496,6 +501,7 @@ class MainViewModel(
                 analysisProvider = { playerManager.getCachedAnalysis(it) },
                 playStats = playStats.value,
                 maxTracks = settings.value.automixPlaylistSize,
+                preferences = settings.value.automixPreferences(),
                 dayEpoch = SmartMixGenerator.currentDayEpoch()
             )
             triggerMicroAnalysisIfNeeded(mix.size)
@@ -532,6 +538,7 @@ class MainViewModel(
                 analysisProvider = { playerManager.getCachedAnalysis(it) },
                 playStats = playStats.value,
                 maxTracks = settings.value.automixPlaylistSize,
+                preferences = settings.value.automixPreferences(),
                 dayEpoch = SmartMixGenerator.currentDayEpoch()
             )
 
@@ -583,6 +590,7 @@ class MainViewModel(
                                 analysisProvider = { playerManager.getCachedAnalysis(it) },
                                 playStats = playStats.value,
                                 maxTracks = settings.value.automixPlaylistSize,
+                                preferences = settings.value.automixPreferences(),
                                 dayEpoch = SmartMixGenerator.currentDayEpoch()
                             )
                         } else null
@@ -595,6 +603,7 @@ class MainViewModel(
                             analysisProvider = { playerManager.getCachedAnalysis(it) },
                             playStats = playStats.value,
                             maxTracks = settings.value.automixPlaylistSize,
+                            preferences = settings.value.automixPreferences(),
                             dayEpoch = SmartMixGenerator.currentDayEpoch()
                         )
                     }

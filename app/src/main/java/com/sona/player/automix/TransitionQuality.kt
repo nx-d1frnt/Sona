@@ -7,7 +7,8 @@ import kotlin.math.roundToInt
 data class TransitionQuality(val scorePercent: Int, val confidencePercent: Int)
 
 internal object TransitionQualityEvaluator {
-    fun evaluate(from: TrackAnalysis, to: TrackAnalysis, plan: TransitionPlan): TransitionQuality {
+    fun evaluate(from: TrackAnalysis, to: TrackAnalysis, plan: TransitionPlan,
+                 preferences: AutomixPreferences = AutomixPreferences()): TransitionQuality {
         if (plan.durationMs <= 0 || plan.mixOutMs < 0 || plan.cueInMs < 0 ||
             plan.mixOutMs >= from.durationMs || plan.cueInMs >= to.durationMs ||
             !plan.outgoingTempoRatio.isFinite() || plan.outgoingTempoRatio <= 0 ||
@@ -21,7 +22,7 @@ internal object TransitionQualityEvaluator {
             abs(outBpm - inBpm * 0.5f)) / outBpm else 1f
         // Short cuts and echo tails can bridge different grooves; sustained blends need tempo lock.
         val tempoTolerance = when (plan.tool) {
-            AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.ECHO_OUT -> 0.40f
+            AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE -> 0.40f
             else -> 0.12f
         }
         val tempo = if (validTempo) (1f - gap / tempoTolerance).coerceIn(0f, 1f) else 0.3f
@@ -56,8 +57,15 @@ internal object TransitionQualityEvaluator {
         val availableOut = (from.durationMs - plan.mixOutMs) / plan.outgoingTempoRatio
         val availableIn = (to.durationMs - plan.cueInMs) / plan.incomingTempoRatio
         val coverage = (minOf(availableOut, availableIn) / plan.durationMs).coerceIn(0f, 1f)
-        val score = (tempo * 0.35f + vocalSafety * 0.35f + energy * 0.15f + harmony * 0.15f) * coverage
-        val confidence = rhythm * 0.45f + knownVocals.toFloat() / samples * 0.40f + keyConfidence * 0.15f
+        val vocalWeight = if (preferences.avoidVocalClash) 0.35f else 0f
+        val energyWeight = if (preferences.energyMatching) 0.15f else 0f
+        val harmonyWeight = if (preferences.harmonicMixingStrict) 0.15f else 0f
+        val score = (tempo * 0.35f + vocalSafety * vocalWeight + energy * energyWeight + harmony * harmonyWeight) /
+            (0.35f + vocalWeight + energyWeight + harmonyWeight) * coverage
+        val vocalConfidenceWeight = if (preferences.avoidVocalClash) 0.40f else 0f
+        val keyConfidenceWeight = if (preferences.harmonicMixingStrict) 0.15f else 0f
+        val confidence = (rhythm * 0.45f + knownVocals.toFloat() / samples * vocalConfidenceWeight +
+            keyConfidence * keyConfidenceWeight) / (0.45f + vocalConfidenceWeight + keyConfidenceWeight)
         return TransitionQuality((score * 100).roundToInt().coerceIn(0, 100),
             (confidence * 100).roundToInt().coerceIn(0, 100))
     }

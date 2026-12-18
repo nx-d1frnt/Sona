@@ -253,4 +253,49 @@ class TransitionPlannerTest {
         val cleanPlan = TransitionPlanner.plan(vocalOut, instrumentalIn, AutomixMode.CLASSIC_OUTRO)
         assertFalse("Vocal ducking should NOT be active when incoming is instrumental", cleanPlan.vocalDuckingActive)
     }
+
+    @Test fun syncedTransitionDurationQuantizesToEvenBarsAndPrefersDownbeatStart() {
+        val outSection = BeatSection(270_000, 300_000, 128f, 0.95f,
+            (270_000L..300_000L step 469L).toList(), downbeatPhase = 2)
+        val outgoing = from().copy(bpm = 128f, beatSections = listOf(outSection))
+        val incoming = to(128f)
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO)
+        val twoBarsMs = (60_000.0 / 128.0) * 8.0
+        val remainder = plan.durationMs % twoBarsMs
+        assertTrue("durationMs=${plan.durationMs} should be near even bars ($twoBarsMs)",
+            remainder < 15.0 || twoBarsMs - remainder < 15.0)
+
+        val nextDownbeat = MusicalCueSelector.nextBeatForStart(outgoing, 270_100L, 270_100L, preferDownbeat = true)
+        assertNotNull(nextDownbeat)
+        assertTrue(MusicalCueSelector.isDownbeat(outgoing, nextDownbeat!!))
+    }
+
+    @Test fun highPassRiserSlamDoesNotTriggerOnFlatHighEnergyTracks() {
+        val outgoing = from().copy(energy = 0.80f, bpm = 128f,
+            beatSections = listOf(beats(270_000, 300_000, 128f)))
+        val incoming = to(128f).copy(energy = 0.80f)
+        val tool = AutomixQueueSelector.selectOptimalTransitionTool(outgoing, incoming)
+        assertEquals(AutomixTransitionTool.BASS_SWAP_DROP, tool)
+    }
+
+    @Test fun harshCamelotKeyClashSelectsFilterEchoWashWhenStrict() {
+        val outgoing = from().copy(keyIndex = 0, keyConfidence = 0.9f)
+        val incoming = to(120f).copy(keyIndex = 6, keyConfidence = 0.9f)
+        val strictTool = AutomixQueueSelector.selectOptimalTransitionTool(
+            outgoing, incoming, preferences = AutomixPreferences(harmonicMixingStrict = true))
+        val relaxedTool = AutomixQueueSelector.selectOptimalTransitionTool(
+            outgoing, incoming, preferences = AutomixPreferences(harmonicMixingStrict = false))
+        assertEquals(AutomixTransitionTool.FILTER_ECHO_WASH, strictTool)
+        assertEquals(AutomixTransitionTool.BASS_SWAP_DROP, relaxedTool)
+    }
+
+    @Test fun tempoScaledMaxAvailPreventsOverlapExceedingRemainingSource() {
+        val outgoing = from().copy(mixOutMs = 292_500L, durationMs = 300_000L,
+            beatSections = listOf(beats(270_000, 300_000, 120f)))
+        val incoming = to(130f) // outgoingTempoRatio > 1.0
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO)
+        val sourceConsumed = (plan.durationMs * plan.outgoingTempoRatio).toLong()
+        assertTrue("sourceConsumed=$sourceConsumed exceeds remaining=${outgoing.durationMs - plan.mixOutMs}",
+            sourceConsumed <= outgoing.durationMs - plan.mixOutMs + 50L)
+    }
 }

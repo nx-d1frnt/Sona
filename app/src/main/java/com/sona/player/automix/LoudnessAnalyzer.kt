@@ -107,6 +107,24 @@ internal object LoudnessNormalizer {
         return gain(LoudnessSection(0L, track.durationMs, combinedLufs, maxPeak))
     }
 
+    /**
+     * Transition gain anchored to whole-track weighted loudness with at most ±1.5 dB local trim
+     * so quiet intros/outros do not pump down abruptly when the crossfade finishes.
+     */
+    fun transitionGain(track: TrackAnalysis?, positionMs: Long?): Float {
+        val wholeGain = gain(track, positionMs = null)
+        if (track == null || positionMs == null) return wholeGain
+        val localSection = track.loudnessSections.firstOrNull { positionMs in it.startMs until it.endMs }
+            ?: return wholeGain
+        val localGain = gain(localSection)
+        val bounded = localGain.coerceIn(wholeGain * 0.84f, wholeGain * 1.19f)
+        val maxPeak = track.loudnessSections
+            .filter { it.samplePeak.isFinite() && it.samplePeak > 0f }
+            .maxOfOrNull { it.samplePeak } ?: 0f
+        val headroomLimited = if (maxPeak > 0f) min(bounded, 0.89f / maxPeak) else bounded
+        return headroomLimited.coerceIn(0.1f, 2f)
+    }
+
     fun gain(section: LoudnessSection?): Float {
         if (section == null || !section.lufs.isFinite() || section.lufs < -55f ||
             !section.samplePeak.isFinite() || section.samplePeak <= 0f) return 1f

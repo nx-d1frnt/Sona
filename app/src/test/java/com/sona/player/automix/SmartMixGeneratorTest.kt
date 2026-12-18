@@ -8,7 +8,13 @@ import org.junit.Test
 
 class SmartMixGeneratorTest {
 
-    private fun mockSong(id: Long, title: String, artist: String, durationMs: Long = 200_000L): Song {
+    private fun mockSong(
+        id: Long,
+        title: String,
+        artist: String,
+        durationMs: Long = 200_000L,
+        album: String = "Album $id"
+    ): Song {
         val cls = Class.forName("sun.misc.Unsafe")
         val unsafe = cls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
         val song = cls.getMethod("allocateInstance", Class::class.java).invoke(unsafe, Song::class.java) as Song
@@ -16,7 +22,7 @@ class SmartMixGeneratorTest {
             "id" to id,
             "title" to title,
             "artist" to artist,
-            "album" to "Test Album",
+            "album" to album,
             "durationMs" to durationMs
         )
         for ((name, value) in fields) {
@@ -242,5 +248,37 @@ class SmartMixGeneratorTest {
         val day2Ids = day2Mix.map { it.id }
         // Either starter track rotated or track order varied
         assertFalse("Day 1 and Day 2 should differ in starter track or sequence order", day1Ids == day2Ids)
+    }
+
+    @Test
+    fun testFeaturedArtistAndAlternateVersionAreDeferred() {
+        val s1 = mockSong(1L, "Midnight", "Daft Punk", album = "Album 1")
+        val s2 = mockSong(2L, "Other Song", "Daft Punk feat. Julian Casablancas", album = "Album 2")
+        val s3 = mockSong(3L, "Midnight (Radio Edit)", "Justice", album = "Album 3")
+        val s4 = mockSong(4L, "Midnight (Live)", "Daft Punk", album = "Album 4")
+        val s5 = mockSong(5L, "Fresh Track", "Breakbot", album = "Album 5")
+
+        val analyses = listOf(s1, s2, s3, s4, s5).associate { it.id to mockAnalysis(it.id, bpm = 124f, energy = 0.7f) }
+        val pool = listOf(s1, s2, s3, s4, s5).map { it to analyses[it.id]!! }
+        val chain = SmartMixGenerator.chainTracks(s1 to analyses[1L]!!, pool, maxTracks = 5)
+        // s5 (Breakbot) and s3 (Justice) should precede featured/duplicate Daft Punk tracks
+        assertTrue(chain.indexOfFirst { it.id == 5L } < chain.indexOfFirst { it.id == 2L })
+        assertTrue(chain.indexOfFirst { it.id == 3L } < chain.indexOfFirst { it.id == 4L })
+    }
+
+    @Test
+    fun testTwoStepLookaheadAvoidsDeadEndTrack() {
+        val s1 = mockSong(1L, "Start", "Artist 1")
+        val deadEnd = mockSong(2L, "Dead End", "Artist 2") // matches s1 (120 BPM) well, but nobody else (175 BPM?) -> no, 120 matches s1, 145 doesn't match 175
+        val bridge = mockSong(3L, "Bridge", "Artist 3")
+        val next = mockSong(4L, "Follow Up", "Artist 4")
+        // s1=120, deadEnd=115 (within 4.2% of 120), bridge=126 (5% of 120), next=128 (matches bridge closely, far from 115)
+        val a1 = mockAnalysis(1L, bpm = 120f, energy = 0.7f, keyIndex = 0)
+        val a2 = mockAnalysis(2L, bpm = 115f, energy = 0.65f, keyIndex = 0)
+        val a3 = mockAnalysis(3L, bpm = 126f, energy = 0.7f, keyIndex = 0)
+        val a4 = mockAnalysis(4L, bpm = 128f, energy = 0.7f, keyIndex = 0)
+        val pool = listOf(s1 to a1, deadEnd to a2, bridge to a3, next to a4)
+        val chain = SmartMixGenerator.chainTracks(s1 to a1, pool, maxTracks = 4)
+        assertEquals(3L, chain[1].id)
     }
 }

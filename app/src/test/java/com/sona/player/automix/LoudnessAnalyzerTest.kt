@@ -69,4 +69,23 @@ class LoudnessAnalyzerTest {
         assertTrue(wholeGain < coreOnlyGain)
         assertTrue(wholeGain * 0.85f <= 0.891f)
     }
+
+    @Test fun transitionGainStaysBoundedNearWholeTrackGain() {
+        val track = TrackAnalysis(
+            songId = 2L, bpm = 120f, energy = 0.7f,
+            cueInMs = 0L, mixOutMs = 180_000L, crossfadeDurationMs = 10_000L,
+            durationMs = 200_000L,
+            loudnessSections = listOf(
+                LoudnessSection(0L, 24_000L, -30f, 0.15f), // very quiet intro
+                LoudnessSection(96_000L, 114_000L, -14f, 0.80f),
+                LoudnessSection(164_000L, 200_000L, -14f, 0.80f)
+            ),
+            loudnessAnalyzed = true
+        )
+        val wholeGain = LoudnessNormalizer.gain(track, positionMs = null)
+        val transGain = LoudnessNormalizer.transitionGain(track, positionMs = 0L)
+        assertTrue(transGain <= wholeGain * 1.191f)
+        assertTrue(transGain >= wholeGain * 0.839f)
+        assertTrue(transGain * 0.80f <= 0.891f)
+    }
 }

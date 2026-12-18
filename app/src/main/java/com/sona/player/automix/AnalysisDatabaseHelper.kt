@@ -19,7 +19,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_automix_analysis.db"
-        private const val DATABASE_VERSION = 5
+        private const val DATABASE_VERSION = 6
 
         private const val TABLE_NAME = "track_analysis"
         private const val COL_SONG_ID = "song_id"
@@ -98,6 +98,10 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 5) {
             // Recompute energy lazily while preserving beats, cues, key and vocals.
             db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_ENERGY_VERSION INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 6) {
+            // v6: bassline-inclusive FFT key detection and margin-aware confidence.
+            db.execSQL("UPDATE $TABLE_NAME SET $COL_KEY_ANALYZED = 0, $COL_KEY_INDEX = -1, $COL_KEY_CONFIDENCE = 0")
         }
     }
 

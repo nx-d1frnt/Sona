@@ -48,4 +48,20 @@ internal data class AudioWindow(val startMs: Long, val samples: FloatArray, val 
             kotlin.math.sqrt(squares / frameSize).toFloat()
         }
     }
+
+    /** 1-pole ~180 Hz low-pass RMS envelope for spotting kick/bass drops on compressed tracks. */
+    fun bassEnvelope(frameMs: Int): FloatArray {
+        val frameSize = sampleRate * frameMs / 1000
+        if (frameSize <= 0 || samples.isEmpty()) return FloatArray(0)
+        val alpha = 1.0 - kotlin.math.exp(-2.0 * kotlin.math.PI * 180.0 / sampleRate)
+        var lp = 0.0
+        return FloatArray(samples.size / frameSize) { frame ->
+            var squares = 0.0
+            for (i in frame * frameSize until (frame + 1) * frameSize) {
+                lp += alpha * (samples[i] - lp)
+                squares += lp * lp
+            }
+            kotlin.math.sqrt(squares / frameSize).toFloat()
+        }
+    }
 }

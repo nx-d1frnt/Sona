@@ -49,4 +49,20 @@ class MidTrackTransitionDetectorTest {
         assertEquals(AutomixMode.QUICK_MID_MIX,
             track.resolveEffectiveMode(AutomixMode.AUTO_DJ, track.copy(songId = 2L)))
     }
+
+    @Test fun flatBroadbandRmsBreakdownIsDetectedWhenBassDropsOut() {
+        val flatBroadband = envelope { 0.35f }
+        val bassDropout = envelope { if (it < 48) 0.30f else 0.02f }
+        val result = MidTrackTransitionDetector.detect(
+            coreFrames = flatBroadband,
+            coreStartMs = 144_000L,
+            frameDurationMs = 25L,
+            estimatedBpm = 120f,
+            durationMs = 300_000L,
+            mixOutMs = 285_000L,
+            bassFrames = bassDropout
+        )
+        assertTrue("Expected confident breakdown from bass drop, got ${result.confidence}", result.confidence >= 0.5f)
+        assertEquals(166_000L, result.positionMs)
+    }
 }

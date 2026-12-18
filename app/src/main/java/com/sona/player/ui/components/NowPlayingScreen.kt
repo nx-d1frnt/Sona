@@ -173,12 +173,12 @@ fun NowPlayingScreen(
     val activeNextAnalysis = automixState.nextMatchedAnalysis?.takeIf { it.songId == nextId }
         ?: nextId?.let { automixState.analyzedTracks[it] }
     val transitionPreview by produceState<TransitionPlan?>(null,
-        activeTrackAnalysis, activeNextAnalysis, automixState.mode, automixState.entryPositionMs) {
+        activeTrackAnalysis, activeNextAnalysis, automixState.mode, automixState.entryPositionMs, automixState.preferences) {
         value = null
         if (activeTrackAnalysis != null && activeNextAnalysis != null) {
             value = withContext(Dispatchers.Default) {
                 TransitionPlanner.plan(activeTrackAnalysis, activeNextAnalysis, automixState.mode,
-                    entryPositionMs = automixState.entryPositionMs)
+                    entryPositionMs = automixState.entryPositionMs, preferences = automixState.preferences)
             }
         }
     }

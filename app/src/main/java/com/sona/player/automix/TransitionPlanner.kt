@@ -19,20 +19,21 @@ internal data class TransitionPlan(
 
 /** One decision for queue previews and playback, including optional manual-skip position. */
 internal object TransitionPlanner {
-    private data class Key(val fromId: Long, val toId: Long, val mode: AutomixMode, val entryPositionMs: Long)
+    private data class Key(val fromId: Long, val toId: Long, val mode: AutomixMode, val entryPositionMs: Long, val preferences: AutomixPreferences)
     private data class Cached(val from: TrackAnalysis, val to: TrackAnalysis, val plan: TransitionPlan)
     private val previews = java.util.LinkedHashMap<Key, Cached>(64, 0.75f, true)
 
     fun plan(from: TrackAnalysis, to: TrackAnalysis, mode: AutomixMode,
-             customDurationMs: Long? = null, actualOutPositionMs: Long? = null, entryPositionMs: Long = 0L): TransitionPlan {
+             customDurationMs: Long? = null, actualOutPositionMs: Long? = null, entryPositionMs: Long = 0L,
+             preferences: AutomixPreferences = AutomixPreferences()): TransitionPlan {
         if (customDurationMs != null || actualOutPositionMs != null) {
-            return computePlan(from, to, mode, customDurationMs, actualOutPositionMs, entryPositionMs)
+            return computePlan(from, to, mode, customDurationMs, actualOutPositionMs, entryPositionMs, preferences)
         }
-        val key = Key(from.songId, to.songId, mode, entryPositionMs)
+        val key = Key(from.songId, to.songId, mode, entryPositionMs, preferences)
         synchronized(previews) {
             previews[key]?.takeIf { it.from === from && it.to === to }?.let { return it.plan }
         }
-        val result = computePlan(from, to, mode, entryPositionMs = entryPositionMs)
+        val result = computePlan(from, to, mode, entryPositionMs = entryPositionMs, preferences = preferences)
         synchronized(previews) {
             previews[key] = Cached(from, to, result)
             if (previews.size > 1024) previews.remove(previews.keys.first())
@@ -41,16 +42,18 @@ internal object TransitionPlanner {
     }
 
     private fun computePlan(from: TrackAnalysis, to: TrackAnalysis, mode: AutomixMode,
-             customDurationMs: Long? = null, actualOutPositionMs: Long? = null, entryPositionMs: Long = 0L): TransitionPlan {
+             customDurationMs: Long? = null, actualOutPositionMs: Long? = null, entryPositionMs: Long = 0L,
+             preferences: AutomixPreferences = AutomixPreferences()): TransitionPlan {
         val planningMode = if (mode == AutomixMode.AUTO_DJ &&
             (from.autoMidCue() ?: Long.MAX_VALUE) < entryPositionMs + TrackListeningGuard.MIN_PLAYED_MS
         ) AutomixMode.CLASSIC_OUTRO else mode
         val resolved = from.resolveEffectiveMode(planningMode, to)
         val baseDuration = customDurationMs?.coerceIn(800L, 13_000L)
+            ?: preferences.transitionDurationMs?.coerceIn(4000L, 16_000L)
             ?: if (resolved == AutomixMode.QUICK_MID_MIX) 8500L else from.crossfadeDurationMs.coerceIn(8500L, 13_000L)
-        val defaultOut = actualOutPositionMs ?: from.effectiveMixOutMs(planningMode, to)
-        val baseOut = if (actualOutPositionMs != null) defaultOut else pairMixOut(from, to, planningMode, defaultOut, baseDuration)
-        val baseIn = to.effectiveCueInMs(planningMode, from.energy, from)
+        val defaultOut = actualOutPositionMs ?: from.effectiveMixOutMs(planningMode, to, baseDuration, preferences.avoidVocalClash)
+        val baseOut = if (actualOutPositionMs != null) defaultOut else if (preferences.avoidVocalClash) pairMixOut(from, to, planningMode, defaultOut, baseDuration) else defaultOut
+        val baseIn = to.effectiveCueInMs(planningMode, from.energy, from, baseDuration, preferences.avoidVocalClash)
         val rawOut = actualOutPositionMs ?: if (resolved == AutomixMode.QUICK_MID_MIX) baseOut else from.mixOutMs
         val outBeat = rhythmSection(from, baseOut)
         val inBeat = rhythmSection(to, baseIn)
@@ -61,7 +64,8 @@ internal object TransitionPlanner {
                 abs(outBeat.bpm - inBeat.bpm * 0.5f)) / outBeat.bpm
         } else null
         val ratios = MusicalCueSelector.tempoRatiosAt(from, to, baseOut, baseIn)
-        var tool = AutomixQueueSelector.selectOptimalTransitionTool(from, to)
+        var tool = if (outBeat == null || inBeat == null) AutomixTransitionTool.SILKY_WARM_ISOLATOR
+            else AutomixQueueSelector.selectOptimalTransitionTool(from, to, baseOut, baseIn, preferences)
         var out = baseOut
         var cue = baseIn
         var duration = baseDuration
@@ -69,7 +73,7 @@ internal object TransitionPlanner {
 
         // Whole-track handoff: preserve the outgoing vocal while a measured instrumental intro enters.
         val outgoingVoice = MusicalCueSelector.vocalRisk(from, rawOut, rawOut + 1000L)
-        if (outgoingVoice != null && outgoingVoice >= 0.35f && (gap == null || gap <= 0.12f)) {
+        if (preferences.avoidVocalClash && outgoingVoice != null && outgoingVoice >= 0.35f && (gap == null || gap <= 0.12f)) {
             val voiceEnd = (rawOut + 1000L..rawOut + 6000L step 250L).firstOrNull {
                 (MusicalCueSelector.vocalRisk(from, it, it + 1000L) ?: 1f) < 0.20f
             }
@@ -81,9 +85,14 @@ internal object TransitionPlanner {
                         (MusicalCueSelector.vocalRisk(to, it, it + introLeadMs) ?: 1f) < 0.20f }
                     .minByOrNull { abs(it - baseIn) }
                 if (instrumentalCue != null && rawOut >= 0 && rawOut + baseDuration < from.durationMs) {
+                    val snappedCue = nearestBeat(to, instrumentalCue)
+                        ?.takeIf {
+                            it <= MusicalCueSelector.maxEntryCue(to, baseDuration) &&
+                                (MusicalCueSelector.vocalRisk(to, it, it + introLeadMs) ?: 1f) < 0.20f
+                        } ?: instrumentalCue
                     tool = AutomixTransitionTool.VOCAL_HANDOFF
                     out = rawOut
-                    cue = instrumentalCue
+                    cue = snappedCue
                     handoff = ((voiceEnd - rawOut).toFloat() / ratios.first / baseDuration).coerceIn(0.15f, 0.70f)
                 }
             }
@@ -116,7 +125,7 @@ internal object TransitionPlanner {
                         MusicalCueSelector.isVocalPause(from, it)
                 } ?: baseOut else baseOut
             } else if ((period != null && gap != null && gap > 0.10f) ||
-                    (outVoice != null && outVoice > 0.35f && inVoice != null && inVoice > 0.35f)) {
+                    (preferences.avoidVocalClash && outVoice != null && outVoice > 0.35f && inVoice != null && inVoice > 0.35f)) {
                 tool = AutomixTransitionTool.ECHO_OUT
                 duration = ((period ?: 500f) * 6).toLong().coerceIn(2500L, 4500L)
             }
@@ -126,23 +135,90 @@ internal object TransitionPlanner {
         cue = cue.coerceIn(0L, MusicalCueSelector.maxEntryCue(to, duration))
         val finalRatios = if (tool == AutomixTransitionTool.ECHO_OUT || tool == AutomixTransitionTool.VINYL_BRAKE) 1f to 1f
             else MusicalCueSelector.tempoRatiosAt(from, to, out, cue)
-        val outVoiceRisk = MusicalCueSelector.vocalRisk(from, baseOut, baseOut + 2000L)
-        val inVoiceRisk = MusicalCueSelector.vocalRisk(to, baseIn, baseIn + 2000L)
-        val vocalDuckingActive = (outVoiceRisk != null && outVoiceRisk >= 0.28f) &&
+        if (customDurationMs == null && outBeat != null && inBeat != null &&
+            tool !in setOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.BEAT_CUT)
+        ) {
+            val maxAvail = minOf(
+                ((from.durationMs - out) / finalRatios.first).toLong(),
+                ((to.durationMs - cue) / finalRatios.second).toLong()
+            ).coerceAtLeast(800L)
+            duration = quantizeToEvenBars(duration, outBeat.bpm * finalRatios.first, 4000L, minOf(16_000L, maxAvail))
+                .coerceIn(800L, maxAvail)
+        }
+        val outVoiceRisk = MusicalCueSelector.vocalRisk(from, out, out + (duration * finalRatios.first).toLong())
+        val inVoiceRisk = MusicalCueSelector.vocalRisk(to, cue, cue + (duration * finalRatios.second).toLong())
+        val vocalDuckingActive = preferences.avoidVocalClash && (outVoiceRisk != null && outVoiceRisk >= 0.28f) &&
             (inVoiceRisk != null && inVoiceRisk >= 0.28f)
         val plan = TransitionPlan(tool, out, cue, duration,
             finalRatios.first, finalRatios.second,
             echoDelayMs = if (period != null) period * if (from.energy >= 0.8f) 0.5f else 1f else 320f,
             handoffFraction = handoff,
-            outgoingGain = LoudnessNormalizer.gain(from, out), incomingGain = LoudnessNormalizer.gain(to, cue),
+            outgoingGain = LoudnessNormalizer.transitionGain(from, out), incomingGain = LoudnessNormalizer.transitionGain(to, cue),
             vocalDuckingActive = vocalDuckingActive)
-        return plan.copy(quality = TransitionQualityEvaluator.evaluate(from, to, plan))
+        return choosePlan(from, to, plan, preferences, customDurationMs != null)
+    }
+
+    /** Bounded alternatives; preserve rule-based musical intent unless another plan is clearly better. */
+    private fun choosePlan(from: TrackAnalysis, to: TrackAnalysis, baseline: TransitionPlan,
+                           preferences: AutomixPreferences, manual: Boolean): TransitionPlan {
+        fun rated(plan: TransitionPlan): TransitionPlan {
+            val outVoice = MusicalCueSelector.vocalRisk(from, plan.mixOutMs,
+                plan.mixOutMs + (plan.durationMs * plan.outgoingTempoRatio).toLong())
+            val inVoice = MusicalCueSelector.vocalRisk(to, plan.cueInMs,
+                plan.cueInMs + (plan.durationMs * plan.incomingTempoRatio).toLong())
+            return plan.copy(vocalDuckingActive = preferences.avoidVocalClash &&
+                outVoice != null && inVoice != null && outVoice >= 0.28f && inVoice >= 0.28f,
+                quality = TransitionQualityEvaluator.evaluate(from, to, plan))
+        }
+        val original = rated(baseline)
+        // A handoff's instrumental lead must last until the outgoing vocal finishes.
+        if (baseline.tool == AutomixTransitionTool.VOCAL_HANDOFF) return original
+        val candidates = mutableListOf(original)
+        val allowNaturalFallback = (baseline.outgoingTempoRatio == 1f && baseline.incomingTempoRatio == 1f) ||
+            (from.durationMs - baseline.mixOutMs < baseline.durationMs) ||
+            original.vocalDuckingActive
+        if (allowNaturalFallback) {
+            val shortDuration = minOf(baseline.durationMs, 4000L,
+                from.durationMs - baseline.mixOutMs, to.durationMs - baseline.cueInMs).coerceAtLeast(800L)
+            val natural = baseline.copy(tool = AutomixTransitionTool.SILKY_WARM_ISOLATOR,
+                durationMs = shortDuration, outgoingTempoRatio = 1f, incomingTempoRatio = 1f,
+                handoffFraction = 0.5f)
+            candidates += rated(natural)
+        }
+        if (!manual && baseline.durationMs > 4000L) {
+            candidates += rated(baseline.copy(durationMs = maxOf(4000L, baseline.durationMs * 2 / 3)))
+        }
+        // Test nearby measured intro entries and the cleanest vocal-free beat without moving the outgoing exit.
+        if (preferences.avoidVocalClash) {
+            val maxCue = MusicalCueSelector.maxEntryCue(to, baseline.durationMs)
+            val nearbyCues = listOf(-1000L, 1000L).mapNotNull { offset ->
+                val cue = baseline.cueInMs + offset
+                if (cue in 0L..maxCue && rhythmSection(to, cue) != null) nearestBeat(to, cue)?.takeIf { it <= maxCue } else null
+            }
+            val cleanBeat = to.beatSections.filter { it.confidence >= 0.45f }
+                .flatMap { it.beatsMs }
+                .filter { it in 0L..maxCue }
+                .minByOrNull { cue -> MusicalCueSelector.vocalRisk(to, cue, cue + baseline.durationMs / 2) ?: 1f }
+            for (snapped in (nearbyCues + listOfNotNull(cleanBeat)).distinct()) {
+                val ratios = if (baseline.tool in listOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE))
+                    1f to 1f else MusicalCueSelector.tempoRatiosAt(from, to, baseline.mixOutMs, snapped)
+                candidates += rated(baseline.copy(cueInMs = snapped, outgoingTempoRatio = ratios.first,
+                    incomingTempoRatio = ratios.second, incomingGain = LoudnessNormalizer.transitionGain(to, snapped)))
+            }
+        }
+        fun utility(plan: TransitionPlan): Float {
+            val quality = TransitionQualityEvaluator.evaluate(from, to, plan, preferences)
+            return quality.scorePercent * (0.65f + quality.confidencePercent * 0.0035f)
+        }
+        val scored = candidates.map { it to utility(it) }
+        val best = scored.maxByOrNull { it.second }!!
+        return if (best.second > scored.first().second + 6f) best.first else original
     }
 
     /** Re-evaluate the outgoing window for this particular incoming vocal, not just the song alone. */
     private fun pairMixOut(from: TrackAnalysis, to: TrackAnalysis, mode: AutomixMode,
                            base: Long, overlap: Long): Long {
-        val cue = to.effectiveCueInMs(mode, from.energy, from)
+        val cue = to.effectiveCueInMs(mode, from.energy, from, overlap)
         val incomingVoice = MusicalCueSelector.vocalRisk(to, cue, cue + 3000L) ?: return base
         if (incomingVoice < 0.35f) return base // Leave room for vocal handoff into an instrumental intro.
         val early = from.resolveEffectiveMode(mode, to) == AutomixMode.QUICK_MID_MIX
@@ -160,6 +236,13 @@ internal object TransitionPlanner {
         }
         val best = candidates.minByOrNull { score(it) } ?: base
         return if (score(best) < score(base)) best else base
+    }
+
+    private fun quantizeToEvenBars(targetMs: Long, syncedBpm: Float, minMs: Long, maxMs: Long): Long {
+        if (!syncedBpm.isFinite() || syncedBpm <= 0f || maxMs < minMs) return targetMs
+        val twoBarsMs = (60_000f / syncedBpm) * 8f
+        val pairs = (targetMs / twoBarsMs).roundToInt().coerceAtLeast(1)
+        return (pairs * twoBarsMs).roundToLong().coerceIn(minMs, maxMs)
     }
 
     // Style selection tolerates moderate rhythm evidence; tempo stretching still uses

@@ -73,4 +73,38 @@ class BeatTrackerTest {
         assertEquals(listOf(0L, 16000L), section.phraseBoundaries32Ms)
     }
 
+    @Test fun kickSnare140BpmLocksTempoAndPrefersKickOverSnareForDownbeat() {
+        val bpm = 140.0
+        val beatSec = 60.0 / bpm
+        val seconds = 18
+        val samples = FloatArray(seconds * 16_000)
+        var beat = 0.2
+        var idx = 0
+        val rng = java.util.Random(42)
+        while (beat < seconds - 0.2) {
+            val start = (beat * 16_000).roundToInt()
+            if (idx % 2 == 0) {
+                // Kick on beats 1 and 3, slightly stronger on beat 1
+                val kickAmp = if (idx % 4 == 0) 0.95 else 0.75
+                for (i in 0 until 800) {
+                    samples[start + i] += (sin(2 * PI * 75 * i / 16_000) * exp(-i / 180.0) * kickAmp).toFloat()
+                }
+            } else {
+                // High-passed broadband snare burst on beats 2 and 4
+                var prev = 0.0
+                for (i in 0 until 800) {
+                    val n = rng.nextDouble() * 2.0 - 1.0
+                    val hp = n - prev
+                    prev = n
+                    samples[start + i] += (hp * exp(-i / 220.0) * 0.45).toFloat()
+                }
+            }
+            idx++
+            beat += beatSec
+        }
+        val section = requireNotNull(BeatTracker.analyze(AudioWindow(0L, samples)))
+        assertEquals(bpm, section.bpm.toDouble(), 2.5)
+        assertTrue("Expected downbeat on kick, got phase=${section.downbeatPhase}", section.downbeatPhase % 2 == 0)
+    }
+
 }
