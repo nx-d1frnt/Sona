@@ -281,4 +281,42 @@ class SmartMixGeneratorTest {
         val chain = SmartMixGenerator.chainTracks(s1 to a1, pool, maxTracks = 4)
         assertEquals(3L, chain[1].id)
     }
+
+    @Test
+    fun testWorkoutVibeFiltersHighTempoAndEnergy() {
+        val songs = listOf(
+            mockSong(1L, "Chill", "A1"),
+            mockSong(2L, "Workout Bang", "A2"),
+            mockSong(3L, "Mid Groove", "A3")
+        )
+        val analyses = mapOf(
+            1L to mockAnalysis(1L, bpm = 92f, energy = 0.35f),
+            2L to mockAnalysis(2L, bpm = 136f, energy = 0.82f),
+            3L to mockAnalysis(3L, bpm = 112f, energy = 0.55f)
+        )
+        val filtered = SmartMixGenerator.filterTracksForVibe(AutomixVibe.WORKOUT, songs) { analyses[it] }
+        assertEquals(listOf(2L), filtered.map { it.first.id })
+    }
+
+    @Test
+    fun testEnergyArcBuildsFromWarmupToPeakAndCooldown() {
+        val specs = listOf(
+            1L to 0.32f, 2L to 0.36f, 3L to 0.55f, 4L to 0.82f, 5L to 0.88f, 6L to 0.84f, 7L to 0.52f, 8L to 0.33f
+        )
+        val songs = specs.map { (id, _) -> mockSong(id, "Track $id", "Artist $id") }
+        val analyses = specs.associate { (id, energy) -> id to mockAnalysis(id, bpm = 124f, energy = energy) }
+        val mix = SmartMixGenerator.generateVibeMix(
+            vibe = AutomixVibe.ENERGY_ARC,
+            allSongs = songs,
+            analysisProvider = { analyses[it] },
+            maxTracks = 8,
+            dayEpoch = 0L
+        )
+        assertEquals(8, mix.size)
+        val firstEnergy = analyses[mix.first().id]!!.energy
+        val midEnergy = analyses[mix[mix.size / 2].id]!!.energy
+        val lastEnergy = analyses[mix.last().id]!!.energy
+        assertTrue("Expected peak ($midEnergy) > start ($firstEnergy)", midEnergy > firstEnergy)
+        assertTrue("Expected peak ($midEnergy) > end ($lastEnergy)", midEnergy > lastEnergy)
+    }
 }

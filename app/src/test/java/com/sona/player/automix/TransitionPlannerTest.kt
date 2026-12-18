@@ -298,4 +298,75 @@ class TransitionPlannerTest {
         assertTrue("sourceConsumed=$sourceConsumed exceeds remaining=${outgoing.durationMs - plan.mixOutMs}",
             sourceConsumed <= outgoing.durationMs - plan.mixOutMs + 50L)
     }
+
+    @Test fun harshKeyClashPrefersShortDownbeatCutOverLongHarmonicBlend() {
+        val outgoing = from().copy(keyIndex = 0, keyConfidence = 0.95f)
+        val incoming = to(120f).copy(keyIndex = 6, keyConfidence = 0.95f)
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO,
+            preferences = AutomixPreferences(harmonicMixingStrict = true))
+        assertTrue("Expected short bridge on harsh key clash, got ${plan.tool}",
+            plan.tool == AutomixTransitionTool.DOWNBEAT_DROP_CUT || plan.tool == AutomixTransitionTool.ECHO_OUT)
+    }
+
+    @Test fun localLoudnessEnergyDrivesToolSelectionAtMixPoint() {
+        val outgoing = from().copy(energy = 0.85f,
+            loudnessSections = listOf(LoudnessSection(270_000, 300_000, -24f, 0.4f)))
+        val incoming = to(120f).copy(energy = 0.55f,
+            loudnessSections = listOf(LoudnessSection(0, 24_000, -8f, 0.9f)))
+        val tool = AutomixQueueSelector.selectOptimalTransitionTool(outgoing, incoming)
+        assertEquals(AutomixTransitionTool.HIGH_PASS_RISER_SLAM, tool)
+    }
+
+    @Test fun antiRepetitionSwitchesToNearTieRunnerUpWhenPreviousToolMatches() {
+        val outgoing = from().copy(bpm = 124f, beatSections = listOf(beats(270_000, 300_000, 124f)))
+        val incoming = to(124f)
+        val first = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO)
+        val second = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO, previousTool = first.tool)
+        assertNotEquals(first.tool, second.tool)
+    }
+
+    @Test fun beatlessMeasuredVocalClashAllowsUnquantizedEchoOut() {
+        val outgoing = from().copy(beatSections = emptyList(),
+            vocalSections = listOf(VocalSection(270_000, 300_000, 0.90f)))
+        val incoming = to(120f).copy(beatSections = emptyList(),
+            vocalSections = listOf(VocalSection(0, 24_000, 0.90f)))
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO)
+        assertEquals(AutomixTransitionTool.ECHO_OUT, plan.tool)
+        assertEquals(320f, plan.echoDelayMs, 0.01f)
+    }
+
+    @Test fun customTransitionOverrideForcesToolDurationAndCues() {
+        val outgoing = from().copy(bpm = 124f, energy = 0.7f)
+        val incoming = to(124f).copy(energy = 0.72f)
+        val override = CustomTransitionOverride(
+            fromSongId = outgoing.songId,
+            toSongId = incoming.songId,
+            tool = AutomixTransitionTool.VINYL_BRAKE,
+            durationMs = 4500L,
+            mixOutMs = 210_000L,
+            cueInMs = 12_000L
+        )
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.AUTO_DJ, override = override)
+        assertEquals(AutomixTransitionTool.VINYL_BRAKE, plan.tool)
+        assertEquals(4500L, plan.durationMs)
+        assertEquals(210_000L, plan.mixOutMs)
+        assertEquals(12_000L, plan.cueInMs)
+        assertEquals(1f, plan.outgoingTempoRatio, 0f)
+        assertEquals(1f, plan.incomingTempoRatio, 0f)
+    }
+
+    @Test fun libraryTrackFilterMatchesBpmEnergyAndCamelotKey() {
+        val analysis = from().copy(bpm = 128f, energy = 0.78f, keyIndex = 0, keyConfidence = 0.9f)
+        val expectedKey = analysis.musicalKey!!.camelotLabel
+        val matchingFilter = com.sona.player.data.model.LibraryTrackFilter(
+            bpm = com.sona.player.data.model.BpmFilter.UPBEAT_120_135,
+            energy = com.sona.player.data.model.EnergyFilter.HIGH,
+            camelotKey = expectedKey
+        )
+        assertTrue(matchingFilter.matches(analysis))
+        assertFalse(matchingFilter.matches(null))
+        assertFalse(matchingFilter.copy(bpm = com.sona.player.data.model.BpmFilter.CHILL_UNDER_100).matches(analysis))
+        assertFalse(matchingFilter.copy(energy = com.sona.player.data.model.EnergyFilter.LOW).matches(analysis))
+        assertFalse(matchingFilter.copy(camelotKey = "12B").matches(analysis))
+    }
 }

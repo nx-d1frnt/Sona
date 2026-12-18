@@ -22,7 +22,8 @@ internal object TransitionQualityEvaluator {
             abs(outBpm - inBpm * 0.5f)) / outBpm else 1f
         // Short cuts and echo tails can bridge different grooves; sustained blends need tempo lock.
         val tempoTolerance = when (plan.tool) {
-            AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE -> 0.40f
+            AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.ECHO_OUT,
+            AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.DOWNBEAT_DROP_CUT -> 0.40f
             else -> 0.12f
         }
         val tempo = if (validTempo) (1f - gap / tempoTolerance).coerceIn(0f, 1f) else 0.3f
@@ -40,9 +41,16 @@ internal object TransitionQualityEvaluator {
                 inStart + (window * plan.incomingTempoRatio).toLong().coerceAtLeast(1L))
             if (outVoice != null && inVoice != null) knownVocals++
             var (outGain, inGain) = TransitionEnvelopes.gains(plan.tool, i.toFloat() / samples, plan.handoffFraction)
-            // Echo stops feeding fresh outgoing vocals and decays the captured tail.
-            if (plan.tool == AutomixTransitionTool.ECHO_OUT) outGain *= 1f - i.toFloat() / samples
-            conflict += (outVoice ?: 0.5f) * (inVoice ?: 0.5f) * minOf(outGain, inGain)
+            // Echo and downbeat cut stop feeding fresh outgoing vocals and decay the captured tail.
+            if (plan.tool == AutomixTransitionTool.ECHO_OUT || plan.tool == AutomixTransitionTool.DOWNBEAT_DROP_CUT) {
+                outGain *= 1f - i.toFloat() / samples
+            }
+            var sampleConflict = (outVoice ?: 0.5f) * (inVoice ?: 0.5f) * minOf(outGain, inGain)
+            if (plan.vocalDuckingActive && plan.tool != AutomixTransitionTool.ECHO_OUT &&
+                plan.tool != AutomixTransitionTool.DOWNBEAT_DROP_CUT) {
+                sampleConflict *= 0.85f
+            }
+            conflict += sampleConflict
         }
         val vocalSafety = (1f - 2f * conflict / samples).coerceIn(0f, 1f)
         fun beatConfidence(track: TrackAnalysis, position: Long) = track.beatSections
@@ -53,15 +61,39 @@ internal object TransitionQualityEvaluator {
         val keyB = to.musicalKey
         val keyConfidence = if (keyA != null && keyB != null) minOf(keyA.confidence, keyB.confidence) else 0f
         val harmony = if (keyA != null && keyB != null) MusicalKey.compatibility(keyA, keyB) else 0.5f
-        val energy = (1f - abs(from.energy - to.energy)).coerceIn(0f, 1f)
+        val isShortBridge = plan.tool in setOf(
+            AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.ECHO_OUT,
+            AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.DOWNBEAT_DROP_CUT
+        )
+        val effectiveHarmony = if (isShortBridge && harmony < 0.45f) harmony + (1f - harmony) * 0.55f else harmony
+        val outEnergy = LoudnessNormalizer.localEnergy(from, plan.mixOutMs)
+        val inEnergy = LoudnessNormalizer.localEnergy(to, plan.cueInMs)
+        val energyDelta = inEnergy - outEnergy
+        val energy = (1f - abs(energyDelta)).coerceIn(0f, 1f)
+        val toolFit = if (preferences.energyMatching) {
+            when (plan.tool) {
+                AutomixTransitionTool.HIGH_PASS_RISER_SLAM, AutomixTransitionTool.BEAT_ROLL_DROP -> when {
+                    energyDelta >= 0.10f -> 0.05f
+                    energyDelta <= -0.15f -> -0.05f
+                    else -> 0f
+                }
+                AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.FILTER_ECHO_WASH -> when {
+                    energyDelta <= -0.10f -> 0.05f
+                    energyDelta >= 0.15f -> -0.04f
+                    else -> 0f
+                }
+                else -> 0f
+            }
+        } else 0f
         val availableOut = (from.durationMs - plan.mixOutMs) / plan.outgoingTempoRatio
         val availableIn = (to.durationMs - plan.cueInMs) / plan.incomingTempoRatio
         val coverage = (minOf(availableOut, availableIn) / plan.durationMs).coerceIn(0f, 1f)
         val vocalWeight = if (preferences.avoidVocalClash) 0.35f else 0f
         val energyWeight = if (preferences.energyMatching) 0.15f else 0f
         val harmonyWeight = if (preferences.harmonicMixingStrict) 0.15f else 0f
-        val score = (tempo * 0.35f + vocalSafety * vocalWeight + energy * energyWeight + harmony * harmonyWeight) /
+        val baseScore = (tempo * 0.35f + vocalSafety * vocalWeight + energy * energyWeight + effectiveHarmony * harmonyWeight) /
             (0.35f + vocalWeight + energyWeight + harmonyWeight) * coverage
+        val score = (baseScore + toolFit).coerceIn(0f, 1f)
         val vocalConfidenceWeight = if (preferences.avoidVocalClash) 0.40f else 0f
         val keyConfidenceWeight = if (preferences.harmonicMixingStrict) 0.15f else 0f
         val confidence = (rhythm * 0.45f + knownVocals.toFloat() / samples * vocalConfidenceWeight +

@@ -145,6 +145,7 @@ object AutomixQueueSelector {
         if (currentIndex !in queue.indices || maxLinks <= 0) return queue
         val result = queue.toMutableList()
         var entry = entryPositionMs
+        var previousTool: AutomixTransitionTool? = null
         val endExclusive = (currentIndex.toLong() + maxLinks).coerceAtMost(result.lastIndex.toLong()).toInt()
         for (index in currentIndex until endExclusive) {
             val current = result[index]
@@ -165,8 +166,15 @@ object AutomixQueueSelector {
                 }
             }
             val next = analysisProvider(result[index + 1].id)
-            entry = if (analysis != null && next != null)
-                TransitionPlanner.plan(analysis, next, mode, entryPositionMs = entry, preferences = preferences).cueInMs else 0L
+            if (analysis != null && next != null) {
+                val linkPlan = TransitionPlanner.plan(analysis, next, mode, entryPositionMs = entry,
+                    preferences = preferences, previousTool = previousTool)
+                entry = linkPlan.cueInMs
+                previousTool = linkPlan.tool
+            } else {
+                entry = 0L
+                previousTool = null
+            }
         }
         return result
     }
@@ -284,13 +292,17 @@ object AutomixQueueSelector {
         preferences: AutomixPreferences = AutomixPreferences()
     ): AutomixTransitionTool {
         // Only fall back to a soft equal-power isolator morph when a track has explicitly
-        // measured beat sections that all show very unstable/drifting tempo (< 0.35f confidence,
-        // e.g. rubato, live jazz, beatless ambient). Normal or unmeasured beatSections proceed
-        // to full DJ transitions.
-        val outMaxBeatConf = fromAnalysis.beatSections.maxOfOrNull { it.confidence }
-        val inMaxBeatConf = toAnalysis.beatSections.maxOfOrNull { it.confidence }
-        if ((outMaxBeatConf != null && outMaxBeatConf < 0.35f) ||
-            (inMaxBeatConf != null && inMaxBeatConf < 0.35f)
+        // measured beat sections at the mix point (or overall) that show very unstable/drifting
+        // tempo (< 0.35f confidence, e.g. rubato, live jazz, beatless ambient).
+        fun localBeatConf(track: TrackAnalysis, posMs: Long): Float? {
+            val covering = track.beatSections.filter { posMs in it.startMs..it.endMs }
+            return if (covering.isNotEmpty()) covering.maxOf { it.confidence }
+            else track.beatSections.maxOfOrNull { it.confidence }
+        }
+        val outBeatConf = localBeatConf(fromAnalysis, outPositionMs)
+        val inBeatConf = localBeatConf(toAnalysis, inPositionMs)
+        if ((outBeatConf != null && outBeatConf < 0.35f) ||
+            (inBeatConf != null && inBeatConf < 0.35f)
         ) {
             return AutomixTransitionTool.SILKY_WARM_ISOLATOR
         }
@@ -299,7 +311,9 @@ object AutomixQueueSelector {
         val bpmB = localBpm(toAnalysis, inPositionMs)
         val directDiff = abs(bpmA - bpmB) / bpmA.coerceAtLeast(1f)
         val halfDoubleDiff = min(abs(bpmA - bpmB * 2f), abs(bpmA - bpmB * 0.5f)) / bpmA.coerceAtLeast(1f)
-        val energyDelta = toAnalysis.energy - fromAnalysis.energy
+        val outEnergy = LoudnessNormalizer.localEnergy(fromAnalysis, outPositionMs)
+        val inEnergy = LoudnessNormalizer.localEnergy(toAnalysis, inPositionMs)
+        val energyDelta = inEnergy - outEnergy
 
         val keyA = fromAnalysis.musicalKey
         val keyB = toAnalysis.musicalKey
@@ -310,7 +324,7 @@ object AutomixQueueSelector {
 
         return when {
             // 0. Vinyl Brake / Tape Stop when transitioning from high energy down to chill with wide tempo gap
-            fromAnalysis.energy >= 0.65f && toAnalysis.energy <= 0.48f && directDiff > 0.15f ->
+            outEnergy >= 0.65f && inEnergy <= 0.48f && directDiff > 0.15f ->
                 AutomixTransitionTool.VINYL_BRAKE
 
             // 1. Half/Double-Time Harmonic Bridge when tracks are near 2x or 0.5x BPM
@@ -318,7 +332,7 @@ object AutomixQueueSelector {
                 AutomixTransitionTool.HALF_DOUBLE_TIME_BRIDGE
 
             // 2. High-Pass Tension Riser + Echo Slam when jumping up in energy
-            energyDelta >= 0.12f || (energyDelta >= 0.05f && toAnalysis.energy >= 0.76f && bpmB >= 126f) ->
+            energyDelta >= 0.12f || (energyDelta >= 0.05f && inEnergy >= 0.76f && bpmB >= 126f) ->
                 AutomixTransitionTool.HIGH_PASS_RISER_SLAM
 
             // 3. Resonant LPF + Stereo Echo Wash when dropping energy, bridging wider BPM gaps, or clashing keys
@@ -326,7 +340,7 @@ object AutomixQueueSelector {
                 AutomixTransitionTool.FILTER_ECHO_WASH
 
             // 4. Warm 3-Band Isolator Morph for chill / slower melodic tracks
-            fromAnalysis.energy < 0.48f && toAnalysis.energy < 0.52f ->
+            outEnergy < 0.48f && inEnergy < 0.52f ->
                 AutomixTransitionTool.SILKY_WARM_ISOLATOR
 
             // 5. Classic Club Bass Swap + Exponential LPF Sweep for matched-tempo grooves
@@ -345,11 +359,12 @@ object AutomixQueueSelector {
         mode: AutomixMode = AutomixMode.CLASSIC_OUTRO,
         isCompleted: Boolean = false,
         entryPositionMs: Long = 0L,
-        preferences: AutomixPreferences = AutomixPreferences()
+        preferences: AutomixPreferences = AutomixPreferences(),
+        override: CustomTransitionOverride? = null
     ): SavedTransition {
         val rawScore = computeCompatibilityScore(fromAnalysis, toAnalysis, preferences = preferences)
         val scorePct = (rawScore * 100f).roundToInt().coerceIn(0, 100)
-        val plan = TransitionPlanner.plan(fromAnalysis, toAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences)
+        val plan = TransitionPlanner.plan(fromAnalysis, toAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences, override = override)
         val tool = plan.tool
         val syncPct = ((plan.incomingTempoRatio - 1.0f) * 100f).roundToInt()
 

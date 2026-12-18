@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -42,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.sona.player.R
+import com.sona.player.data.model.BpmFilter
+import com.sona.player.data.model.EnergyFilter
 import com.sona.player.data.model.Song
 import com.sona.player.data.model.SortOrder
 import com.sona.player.ui.components.AddToPlaylistDialog
@@ -106,6 +112,8 @@ fun MainScreen(
     val playerState by viewModel.playerState.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val sortOrder by viewModel.sortOrder.collectAsState()
+    val trackFilter by viewModel.trackFilter.collectAsState()
+    val availableCamelotKeys by viewModel.availableCamelotKeys.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
     val playlistViewTarget by viewModel.playlistViewTarget.collectAsState()
     val artistAlbumViewTarget by viewModel.artistAlbumViewTarget.collectAsState()
@@ -407,6 +415,147 @@ fun MainScreen(
                                 .padding(horizontal = 16.dp, vertical = 6.dp)
                         )
 
+                        // Analysis-powered BPM / Energy / Key Filter Chips
+                        var bpmMenuOpen by remember { mutableStateOf(false) }
+                        var energyMenuOpen by remember { mutableStateOf(false) }
+                        var keyMenuOpen by remember { mutableStateOf(false) }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp)
+                        ) {
+                            item {
+                                Box {
+                                    FilterChip(
+                                        selected = trackFilter.bpm != BpmFilter.ALL,
+                                        onClick = { bpmMenuOpen = true },
+                                        label = {
+                                            Text(
+                                                if (trackFilter.bpm == BpmFilter.ALL) stringResource(R.string.filter_bpm_label)
+                                                else stringResource(trackFilter.bpm.labelRes)
+                                            )
+                                        }
+                                    )
+                                    DropdownMenu(
+                                        expanded = bpmMenuOpen,
+                                        onDismissRequest = { bpmMenuOpen = false }
+                                    ) {
+                                        BpmFilter.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(option.labelRes)) },
+                                                trailingIcon = {
+                                                    if (trackFilter.bpm == option) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null)
+                                                    }
+                                                },
+                                                onClick = {
+                                                    viewModel.setBpmFilter(option)
+                                                    bpmMenuOpen = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                Box {
+                                    FilterChip(
+                                        selected = trackFilter.energy != EnergyFilter.ALL,
+                                        onClick = { energyMenuOpen = true },
+                                        label = {
+                                            Text(
+                                                if (trackFilter.energy == EnergyFilter.ALL) stringResource(R.string.filter_energy_label)
+                                                else stringResource(trackFilter.energy.labelRes)
+                                            )
+                                        }
+                                    )
+                                    DropdownMenu(
+                                        expanded = energyMenuOpen,
+                                        onDismissRequest = { energyMenuOpen = false }
+                                    ) {
+                                        EnergyFilter.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(option.labelRes)) },
+                                                trailingIcon = {
+                                                    if (trackFilter.energy == option) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null)
+                                                    }
+                                                },
+                                                onClick = {
+                                                    viewModel.setEnergyFilter(option)
+                                                    energyMenuOpen = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (availableCamelotKeys.isNotEmpty()) {
+                                item {
+                                    Box {
+                                        FilterChip(
+                                            selected = trackFilter.camelotKey != null,
+                                            onClick = { keyMenuOpen = true },
+                                            label = {
+                                                Text(
+                                                    trackFilter.camelotKey ?: stringResource(R.string.filter_key_label)
+                                                )
+                                            }
+                                        )
+                                        DropdownMenu(
+                                            expanded = keyMenuOpen,
+                                            onDismissRequest = { keyMenuOpen = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.filter_all)) },
+                                                trailingIcon = {
+                                                    if (trackFilter.camelotKey == null) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null)
+                                                    }
+                                                },
+                                                onClick = {
+                                                    viewModel.setCamelotKeyFilter(null)
+                                                    keyMenuOpen = false
+                                                }
+                                            )
+                                            availableCamelotKeys.forEach { key ->
+                                                DropdownMenuItem(
+                                                    text = { Text(key) },
+                                                    trailingIcon = {
+                                                        if (trackFilter.camelotKey == key) {
+                                                            Icon(Icons.Rounded.Check, contentDescription = null)
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        viewModel.setCamelotKeyFilter(key)
+                                                        keyMenuOpen = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (trackFilter.isActive) {
+                                item {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { viewModel.clearTrackFilters() },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text(stringResource(R.string.filter_clear)) }
+                                    )
+                                }
+                            }
+                        }
+
                         // Content body
                         Box(
                             modifier = Modifier
@@ -506,7 +655,20 @@ fun MainScreen(
                         onPlayAll = { list -> viewModel.playAll(list, shuffle = false) },
                         onShuffleAll = { list -> viewModel.playAll(list, shuffle = true) },
                         onTrackOptionsClick = { viewModel.openTrackOptions(it) },
-                        onRemoveFromPlaylist = { playlist, song -> viewModel.removeTrackFromPlaylist(playlist, song) }
+                        onRemoveFromPlaylist = { playlist, song -> viewModel.removeTrackFromPlaylist(playlist, song) },
+                        analysisProvider = { viewModel.getCachedAnalysis(it) },
+                        onPlayCustomPlaylist = { playlist, songs, startIndex, shuffle ->
+                            viewModel.playCustomPlaylist(playlist, songs, startIndex, shuffle)
+                        },
+                        onUpdatePlaylistAutomixSettings = { playlist, mode, durationSec ->
+                            viewModel.updatePlaylistAutomixSettings(playlist, mode, durationSec)
+                        },
+                        onSavePlaylistTransition = { playlist, override ->
+                            viewModel.savePlaylistTransition(playlist, override)
+                        },
+                        onReorderPlaylistTrack = { playlist, fromIndex, toIndex ->
+                            viewModel.reorderPlaylistTrack(playlist, fromIndex, toIndex)
+                        }
                     )
                 }
                 MainNavTab.ARTISTS_ALBUMS -> {

@@ -87,6 +87,16 @@ enum class AutomixTransitionTool(
         displayName = "Vinyl Brake / Tape Stop",
         shortBadge = "Tape Stop",
         toolsSummary = "Turntable Deceleration • LPF Drop • Power Cut"
+    ),
+    DOWNBEAT_DROP_CUT(
+        displayName = "Downbeat Echo Cut",
+        shortBadge = "Drop Cut",
+        toolsSummary = "Downbeat Cut • 1-Beat HPF Echo • Full Drop"
+    ),
+    BEAT_ROLL_DROP(
+        displayName = "Beat Roll → Drop",
+        shortBadge = "Beat Roll",
+        toolsSummary = "BPM Sync • Beat Stutter • HPF Riser • Drop"
     )
 }
 
@@ -311,5 +321,6 @@ data class AutomixTransitionState(
     val transitionProgress: Float = 0f,     // 0.0f (start of mix) .. 1.0f (mix completed)
     val activeTempoRatio: Float = 1.0f,     // Current pitch-preserving speed adjustment (e.g. 1.03f)
     val analyzedTracks: Map<Long, TrackAnalysis> = emptyMap(),
-    val savedTransitions: Map<String, SavedTransition> = emptyMap()
+    val savedTransitions: Map<String, SavedTransition> = emptyMap(),
+    val customTransitions: Map<String, CustomTransitionOverride> = emptyMap()
 )

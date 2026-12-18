@@ -37,6 +37,18 @@ enum class AutomixVibe(
         titleRes = R.string.vibe_night_drive_title,
         subtitleRes = R.string.vibe_night_drive_sub,
         descriptionRes = R.string.vibe_night_drive_desc
+    ),
+    ENERGY_ARC(
+        id = "energy_arc",
+        titleRes = R.string.vibe_energy_arc_title,
+        subtitleRes = R.string.vibe_energy_arc_sub,
+        descriptionRes = R.string.vibe_energy_arc_desc
+    ),
+    WORKOUT(
+        id = "workout",
+        titleRes = R.string.vibe_workout_title,
+        subtitleRes = R.string.vibe_workout_sub,
+        descriptionRes = R.string.vibe_workout_desc
     );
 
     companion object {
@@ -100,6 +112,12 @@ object SmartMixGenerator {
             AutomixVibe.NIGHT_DRIVE -> {
                 analysis.bpm in 98f..132f && analysis.energy in 0.42f..0.78f
             }
+            AutomixVibe.ENERGY_ARC -> {
+                analysis.energy.isFinite() && analysis.energy in 0.15f..0.98f
+            }
+            AutomixVibe.WORKOUT -> {
+                analysis.bpm in 125f..148f && analysis.energy >= 0.62f
+            }
         }
     }
 
@@ -117,6 +135,12 @@ object SmartMixGenerator {
             }
             AutomixVibe.NIGHT_DRIVE -> {
                 analysis.bpm in 90f..138f && analysis.energy in 0.35f..0.85f
+            }
+            AutomixVibe.ENERGY_ARC -> {
+                analysis.energy.isFinite()
+            }
+            AutomixVibe.WORKOUT -> {
+                analysis.bpm in 118f..155f && analysis.energy >= 0.50f
             }
         }
     }
@@ -147,6 +171,8 @@ object SmartMixGenerator {
             AutomixVibe.HIGH_ENERGY -> 0.75f
             AutomixVibe.NIGHT_DRIVE -> 0.58f
             AutomixVibe.INSTRUMENTAL -> 0.50f
+            AutomixVibe.ENERGY_ARC -> 0.34f
+            AutomixVibe.WORKOUT -> 0.78f
         }
         // Select the best anchor song (prefer popular / well-analyzed track with typical vibe tempo)
         val sortedCandidates = matchingPool.map { pair ->
@@ -227,6 +253,8 @@ object SmartMixGenerator {
         val recentRecordings = ArrayDeque<String>()
         AutomixQueueSelector.recordingKey(anchor.first)?.let { recentRecordings.addLast(it) }
 
+        val targetTotal = min(maxTracks, pool.size).coerceAtLeast(2)
+
         while (remaining.isNotEmpty() && resultSongs.size < maxTracks) {
             val currentAnalysis = resultAnalyses.last()
             val currentArtist = AutomixQueueSelector.normalizeArtist(resultSongs.last().artist)
@@ -235,8 +263,19 @@ object SmartMixGenerator {
             val energyTarget = when (vibe) {
                 AutomixVibe.HIGH_ENERGY -> (0.65f + 0.18f * kotlin.math.sin(position * Math.PI / 6.0)).toFloat()
                 AutomixVibe.NIGHT_DRIVE -> (0.55f + 0.15f * kotlin.math.sin(position * Math.PI / 6.0)).toFloat()
+                AutomixVibe.ENERGY_ARC -> {
+                    val progress = (position.toFloat() / (targetTotal - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
+                    when {
+                        progress < 0.30f -> 0.32f + (progress / 0.30f) * 0.44f
+                        progress <= 0.72f -> 0.76f + 0.12f * kotlin.math.sin(((progress - 0.30f) / 0.42f) * Math.PI).toFloat()
+                        else -> 0.76f - ((progress - 0.72f) / 0.28f) * 0.44f
+                    }
+                }
+                AutomixVibe.WORKOUT -> (0.78f + 0.08f * kotlin.math.sin(position * Math.PI / 6.0)).toFloat()
                 else -> null
             }
+
+            val arcWeight = if (vibe == AutomixVibe.ENERGY_ARC) 0.22f else 0.06f
 
             val immediateScores = remaining.indices.map { i ->
                 val (candidateSong, candidateAnalysis) = remaining[i]
@@ -254,7 +293,7 @@ object SmartMixGenerator {
 
                 val plays = playStats[candidateSong.id] ?: 0
                 val playScore = (min(plays, 20) / 20f) * 0.06f
-                val arcPenalty = if (energyTarget != null) 0.06f * abs(candidateAnalysis.energy - energyTarget) else 0f
+                val arcPenalty = if (energyTarget != null) arcWeight * abs(candidateAnalysis.energy - energyTarget) else 0f
 
                 val dailyJitter = if (dayEpoch != 0L) {
                     val hash = abs((candidateSong.id xor (dayEpoch * 2654435761L)).hashCode()) % 1000

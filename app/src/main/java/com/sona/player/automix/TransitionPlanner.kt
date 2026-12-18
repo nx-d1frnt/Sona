@@ -19,21 +19,26 @@ internal data class TransitionPlan(
 
 /** One decision for queue previews and playback, including optional manual-skip position. */
 internal object TransitionPlanner {
-    private data class Key(val fromId: Long, val toId: Long, val mode: AutomixMode, val entryPositionMs: Long, val preferences: AutomixPreferences)
+    private data class Key(val fromId: Long, val toId: Long, val mode: AutomixMode, val entryPositionMs: Long,
+                           val preferences: AutomixPreferences, val previousTool: AutomixTransitionTool? = null,
+                           val override: CustomTransitionOverride? = null)
     private data class Cached(val from: TrackAnalysis, val to: TrackAnalysis, val plan: TransitionPlan)
     private val previews = java.util.LinkedHashMap<Key, Cached>(64, 0.75f, true)
 
     fun plan(from: TrackAnalysis, to: TrackAnalysis, mode: AutomixMode,
              customDurationMs: Long? = null, actualOutPositionMs: Long? = null, entryPositionMs: Long = 0L,
-             preferences: AutomixPreferences = AutomixPreferences()): TransitionPlan {
+             preferences: AutomixPreferences = AutomixPreferences(),
+             previousTool: AutomixTransitionTool? = null,
+             override: CustomTransitionOverride? = null): TransitionPlan {
+        val activeOverride = override?.takeIf { !it.isEmpty }
         if (customDurationMs != null || actualOutPositionMs != null) {
-            return computePlan(from, to, mode, customDurationMs, actualOutPositionMs, entryPositionMs, preferences)
+            return computePlan(from, to, mode, customDurationMs, actualOutPositionMs, entryPositionMs, preferences, previousTool, activeOverride)
         }
-        val key = Key(from.songId, to.songId, mode, entryPositionMs, preferences)
+        val key = Key(from.songId, to.songId, mode, entryPositionMs, preferences, previousTool, activeOverride)
         synchronized(previews) {
             previews[key]?.takeIf { it.from === from && it.to === to }?.let { return it.plan }
         }
-        val result = computePlan(from, to, mode, entryPositionMs = entryPositionMs, preferences = preferences)
+        val result = computePlan(from, to, mode, entryPositionMs = entryPositionMs, preferences = preferences, previousTool = previousTool, override = activeOverride)
         synchronized(previews) {
             previews[key] = Cached(from, to, result)
             if (previews.size > 1024) previews.remove(previews.keys.first())
@@ -43,7 +48,9 @@ internal object TransitionPlanner {
 
     private fun computePlan(from: TrackAnalysis, to: TrackAnalysis, mode: AutomixMode,
              customDurationMs: Long? = null, actualOutPositionMs: Long? = null, entryPositionMs: Long = 0L,
-             preferences: AutomixPreferences = AutomixPreferences()): TransitionPlan {
+             preferences: AutomixPreferences = AutomixPreferences(),
+             previousTool: AutomixTransitionTool? = null,
+             override: CustomTransitionOverride? = null): TransitionPlan {
         val planningMode = if (mode == AutomixMode.AUTO_DJ &&
             (from.autoMidCue() ?: Long.MAX_VALUE) < entryPositionMs + TrackListeningGuard.MIN_PLAYED_MS
         ) AutomixMode.CLASSIC_OUTRO else mode
@@ -108,10 +115,6 @@ internal object TransitionPlanner {
         } else if (tool != AutomixTransitionTool.VOCAL_HANDOFF) {
             val outVoice = MusicalCueSelector.vocalRisk(from, baseOut, baseOut + 2000L)
             val inVoice = MusicalCueSelector.vocalRisk(to, baseIn, baseIn + 2000L)
-            // Only fall back to a short 1-2s BEAT_CUT when BPMs are genuinely incompatible (> 10% gap)
-            // OR when local beat confidence is too weak (< 0.65f) to tempo-sync across a sharp energy drop.
-            // Never overwrite HIGH_PASS_RISER_SLAM, BASS_SWAP_DROP, or HALF_DOUBLE_TIME_BRIDGE when
-            // both decks have confident beat grids (>= 0.65f) and can lock tempos cleanly!
             val canTempoSync = outBeat != null && inBeat != null &&
                 outBeat.confidence >= 0.65f && inBeat.confidence >= 0.65f && (gap ?: 1f) <= 0.10f
             if (outBeat != null && inBeat != null && !canTempoSync &&
@@ -130,13 +133,14 @@ internal object TransitionPlanner {
                 duration = ((period ?: 500f) * 6).toLong().coerceIn(2500L, 4500L)
             }
         }
-        // Echo Out and Vinyl Brake bridge grooves at natural speed. No Sonic parameter drain may synthesize
-        // an EOF tail before the real media item ends.
+        // Echo Out, Downbeat Drop Cut, and Vinyl Brake bridge grooves at natural speed.
         cue = cue.coerceIn(0L, MusicalCueSelector.maxEntryCue(to, duration))
-        val finalRatios = if (tool == AutomixTransitionTool.ECHO_OUT || tool == AutomixTransitionTool.VINYL_BRAKE) 1f to 1f
+        val finalRatios = if (tool == AutomixTransitionTool.ECHO_OUT || tool == AutomixTransitionTool.VINYL_BRAKE ||
+            tool == AutomixTransitionTool.DOWNBEAT_DROP_CUT) 1f to 1f
             else MusicalCueSelector.tempoRatiosAt(from, to, out, cue)
         if (customDurationMs == null && outBeat != null && inBeat != null &&
-            tool !in setOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.BEAT_CUT)
+            tool !in setOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE,
+                AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.DOWNBEAT_DROP_CUT)
         ) {
             val maxAvail = minOf(
                 ((from.durationMs - out) / finalRatios.first).toLong(),
@@ -155,20 +159,49 @@ internal object TransitionPlanner {
             handoffFraction = handoff,
             outgoingGain = LoudnessNormalizer.transitionGain(from, out), incomingGain = LoudnessNormalizer.transitionGain(to, cue),
             vocalDuckingActive = vocalDuckingActive)
-        return choosePlan(from, to, plan, preferences, customDurationMs != null)
+        if (override != null && !override.isEmpty) {
+            val finalTool = override.tool ?: plan.tool
+            val finalOut = actualOutPositionMs ?: override.mixOutMs?.coerceIn(0L, (from.durationMs - 1000L).coerceAtLeast(0L)) ?: plan.mixOutMs
+            val finalCue = override.cueInMs?.coerceIn(0L, (to.durationMs - 1000L).coerceAtLeast(0L)) ?: plan.cueInMs
+            val maxAvail = minOf((from.durationMs - finalOut).coerceAtLeast(800L), (to.durationMs - finalCue).coerceAtLeast(800L))
+            val finalDuration = (customDurationMs ?: override.durationMs ?: plan.durationMs).coerceIn(800L, minOf(16_000L, maxAvail))
+            val overrideRatios = if (finalTool == AutomixTransitionTool.ECHO_OUT || finalTool == AutomixTransitionTool.VINYL_BRAKE ||
+                finalTool == AutomixTransitionTool.DOWNBEAT_DROP_CUT) 1f to 1f
+                else MusicalCueSelector.tempoRatiosAt(from, to, finalOut, finalCue)
+            val overrideOutVoice = MusicalCueSelector.vocalRisk(from, finalOut, finalOut + (finalDuration * overrideRatios.first).toLong())
+            val overrideInVoice = MusicalCueSelector.vocalRisk(to, finalCue, finalCue + (finalDuration * overrideRatios.second).toLong())
+            val overrideDucking = preferences.avoidVocalClash &&
+                overrideOutVoice != null && overrideInVoice != null && overrideOutVoice >= 0.28f && overrideInVoice >= 0.28f
+            val overridden = plan.copy(
+                tool = finalTool,
+                mixOutMs = finalOut,
+                cueInMs = finalCue,
+                durationMs = finalDuration,
+                outgoingTempoRatio = overrideRatios.first,
+                incomingTempoRatio = overrideRatios.second,
+                outgoingGain = LoudnessNormalizer.transitionGain(from, finalOut),
+                incomingGain = LoudnessNormalizer.transitionGain(to, finalCue),
+                vocalDuckingActive = overrideDucking
+            )
+            return overridden.copy(quality = TransitionQualityEvaluator.evaluate(from, to, overridden, preferences))
+        }
+        return choosePlan(from, to, plan, preferences, customDurationMs != null, outBeat, inBeat, gap, period, actualOutPositionMs != null, previousTool)
     }
 
     /** Bounded alternatives; preserve rule-based musical intent unless another plan is clearly better. */
     private fun choosePlan(from: TrackAnalysis, to: TrackAnalysis, baseline: TransitionPlan,
-                           preferences: AutomixPreferences, manual: Boolean): TransitionPlan {
+                           preferences: AutomixPreferences, manual: Boolean,
+                           outBeat: BeatSection?, inBeat: BeatSection?, gap: Float?, period: Float?,
+                           hasActualOutPosition: Boolean, previousTool: AutomixTransitionTool?): TransitionPlan {
         fun rated(plan: TransitionPlan): TransitionPlan {
             val outVoice = MusicalCueSelector.vocalRisk(from, plan.mixOutMs,
                 plan.mixOutMs + (plan.durationMs * plan.outgoingTempoRatio).toLong())
             val inVoice = MusicalCueSelector.vocalRisk(to, plan.cueInMs,
                 plan.cueInMs + (plan.durationMs * plan.incomingTempoRatio).toLong())
-            return plan.copy(vocalDuckingActive = preferences.avoidVocalClash &&
-                outVoice != null && inVoice != null && outVoice >= 0.28f && inVoice >= 0.28f,
-                quality = TransitionQualityEvaluator.evaluate(from, to, plan))
+            val ducking = preferences.avoidVocalClash &&
+                outVoice != null && inVoice != null && outVoice >= 0.28f && inVoice >= 0.28f
+            val withDucking = plan.copy(vocalDuckingActive = ducking)
+            return withDucking.copy(quality = TransitionQualityEvaluator.evaluate(from, to, withDucking, preferences))
         }
         val original = rated(baseline)
         // A handoff's instrumental lead must last until the outgoing vocal finishes.
@@ -186,7 +219,39 @@ internal object TransitionPlanner {
             candidates += rated(natural)
         }
         if (!manual && baseline.durationMs > 4000L) {
-            candidates += rated(baseline.copy(durationMs = maxOf(4000L, baseline.durationMs * 2 / 3)))
+            val rawShort = maxOf(4000L, baseline.durationMs * 2 / 3)
+            val shortDur = if (outBeat != null && inBeat != null &&
+                baseline.tool !in setOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE,
+                    AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.DOWNBEAT_DROP_CUT)) {
+                quantizeToEvenBars(rawShort, outBeat.bpm * baseline.outgoingTempoRatio, 4000L, baseline.durationMs)
+            } else rawShort
+            candidates += rated(baseline.copy(durationMs = shortDur))
+        }
+        // Eligible alternative tools for quality comparison.
+        if (outBeat != null && inBeat != null) {
+            if (baseline.tool != AutomixTransitionTool.ECHO_OUT) {
+                val cutDur = ((period ?: 500f) * 2).toLong().coerceIn(900L, 1800L)
+                val cutIn = nearestBeat(to, baseline.cueInMs)?.takeIf { it <= MusicalCueSelector.maxEntryCue(to, cutDur) } ?: baseline.cueInMs
+                val cutOut = if (!hasActualOutPosition) nearestBeat(from, baseline.mixOutMs) ?: baseline.mixOutMs else baseline.mixOutMs
+                candidates += rated(baseline.copy(tool = AutomixTransitionTool.DOWNBEAT_DROP_CUT,
+                    mixOutMs = cutOut, cueInMs = cutIn, durationMs = cutDur,
+                    outgoingTempoRatio = 1f, incomingTempoRatio = 1f,
+                    outgoingGain = LoudnessNormalizer.transitionGain(from, cutOut),
+                    incomingGain = LoudnessNormalizer.transitionGain(to, cutIn)))
+            }
+
+            val canTempoSync = outBeat.confidence >= 0.65f && inBeat.confidence >= 0.65f && (gap ?: 1f) <= 0.10f
+            val outEnergy = LoudnessNormalizer.localEnergy(from, baseline.mixOutMs)
+            val inEnergy = LoudnessNormalizer.localEnergy(to, baseline.cueInMs)
+            if (canTempoSync && ((inEnergy - outEnergy >= 0.15f && inEnergy >= 0.72f) ||
+                    (from.durationMs - baseline.mixOutMs < 6500L))) {
+                candidates += rated(baseline.copy(tool = AutomixTransitionTool.BEAT_ROLL_DROP))
+            }
+        }
+        if (outBeat != null && baseline.tool != AutomixTransitionTool.ECHO_OUT) {
+            val echoDur = ((period ?: 500f) * 6).toLong().coerceIn(2500L, 4500L)
+            candidates += rated(baseline.copy(tool = AutomixTransitionTool.ECHO_OUT,
+                durationMs = echoDur, outgoingTempoRatio = 1f, incomingTempoRatio = 1f))
         }
         // Test nearby measured intro entries and the cleanest vocal-free beat without moving the outgoing exit.
         if (preferences.avoidVocalClash) {
@@ -200,19 +265,36 @@ internal object TransitionPlanner {
                 .filter { it in 0L..maxCue }
                 .minByOrNull { cue -> MusicalCueSelector.vocalRisk(to, cue, cue + baseline.durationMs / 2) ?: 1f }
             for (snapped in (nearbyCues + listOfNotNull(cleanBeat)).distinct()) {
-                val ratios = if (baseline.tool in listOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE))
+                val ratios = if (baseline.tool in listOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.DOWNBEAT_DROP_CUT))
                     1f to 1f else MusicalCueSelector.tempoRatiosAt(from, to, baseline.mixOutMs, snapped)
                 candidates += rated(baseline.copy(cueInMs = snapped, outgoingTempoRatio = ratios.first,
                     incomingTempoRatio = ratios.second, incomingGain = LoudnessNormalizer.transitionGain(to, snapped)))
             }
         }
         fun utility(plan: TransitionPlan): Float {
-            val quality = TransitionQualityEvaluator.evaluate(from, to, plan, preferences)
+            val quality = plan.quality ?: TransitionQualityEvaluator.evaluate(from, to, plan, preferences)
             return quality.scorePercent * (0.65f + quality.confidencePercent * 0.0035f)
         }
+        val keyA = from.musicalKey
+        val keyB = to.musicalKey
+        val harshKeyClash = preferences.harmonicMixingStrict &&
+            keyA != null && keyB != null &&
+            minOf(keyA.confidence, keyB.confidence) >= 0.55f &&
+            MusicalKey.compatibility(keyA, keyB) <= 0.35f &&
+            baseline.tool in setOf(AutomixTransitionTool.FILTER_ECHO_WASH, AutomixTransitionTool.BASS_SWAP_DROP, AutomixTransitionTool.SILKY_WARM_ISOLATOR)
         val scored = candidates.map { it to utility(it) }
         val best = scored.maxByOrNull { it.second }!!
-        return if (best.second > scored.first().second + 6f) best.first else original
+        val margin = if (harshKeyClash && best.first.tool in setOf(AutomixTransitionTool.DOWNBEAT_DROP_CUT, AutomixTransitionTool.ECHO_OUT)) 2f else 6f
+        val chosen = if (best.second > scored.first().second + margin) best.first else original
+        if (previousTool != null && chosen.tool == previousTool) {
+            val runnerUp = scored
+                .filter { it.first.tool != previousTool && (it.first.quality?.scorePercent ?: 0) >= 70 }
+                .maxByOrNull { it.second }
+            if (runnerUp != null && runnerUp.second >= scored.first().second - 3.5f) {
+                return runnerUp.first
+            }
+        }
+        return chosen
     }
 
     /** Re-evaluate the outgoing window for this particular incoming vocal, not just the song alone. */
@@ -283,6 +365,14 @@ internal object TransitionEnvelopes {
                 cos(exit * angle).toFloat().coerceAtLeast(0f) to incoming
             }
             AutomixTransitionTool.ECHO_OUT -> 1f to sin(t * angle).toFloat() // dry/wet exit is inside DSP
+            AutomixTransitionTool.DOWNBEAT_DROP_CUT ->
+                1f to (if (t < 0.40f) 0f else ((t - 0.40f) / 0.12f).coerceIn(0f, 1f))
+            AutomixTransitionTool.BEAT_ROLL_DROP -> {
+                val out = if (t < 0.50f) 1f else (1f - (t - 0.50f) / 0.14f).coerceIn(0f, 1f)
+                val incoming = if (t < 0.46f) (t / 0.46f) * 0.25f
+                else (0.25f + (t - 0.46f) / 0.08f * 0.75f).coerceIn(0f, 1f)
+                out to incoming
+            }
             AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.SILKY_WARM_ISOLATOR ->
                 cos(t * angle).toFloat().coerceAtLeast(0f) to sin(t * angle).toFloat()
             AutomixTransitionTool.VINYL_BRAKE -> {

@@ -17,17 +17,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreVert
@@ -36,6 +40,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -62,7 +68,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sona.player.R
+import com.sona.player.automix.AutomixMode
 import com.sona.player.automix.AutomixVibe
+import com.sona.player.automix.CustomTransitionOverride
+import com.sona.player.automix.SavedTransition
+import com.sona.player.automix.TrackAnalysis
 import com.sona.player.data.model.Playlist
 import com.sona.player.data.model.Song
 
@@ -72,7 +82,11 @@ sealed interface PlaylistViewTarget {
     data class RecentlyAdded(val songs: List<Song>) : PlaylistViewTarget
     data class MostPlayed(val songs: List<Song>) : PlaylistViewTarget
     data class AutomixSet(val vibe: AutomixVibe, val songs: List<Song>) : PlaylistViewTarget
-    data class Custom(val playlist: Playlist, val songs: List<Song>) : PlaylistViewTarget
+    data class Custom(
+        val playlist: Playlist,
+        val songs: List<Song>,
+        val customTransitions: Map<String, CustomTransitionOverride> = emptyMap()
+    ) : PlaylistViewTarget
 }
 
 @Composable
@@ -100,7 +114,16 @@ fun PlaylistsTabScreen(
     onPlayAll: (List<Song>) -> Unit,
     onShuffleAll: (List<Song>) -> Unit,
     onTrackOptionsClick: (Song) -> Unit,
-    onRemoveFromPlaylist: ((Playlist, Song) -> Unit)? = null
+    onRemoveFromPlaylist: ((Playlist, Song) -> Unit)? = null,
+    analysisProvider: (Long) -> TrackAnalysis? = { null },
+    onPlayCustomPlaylist: (Playlist, List<Song>, Int, Boolean) -> Unit = { _, songs, startIndex, shuffle ->
+        if (shuffle) onShuffleAll(songs)
+        else if (startIndex in songs.indices) onPlaySong(songs[startIndex], songs)
+        else onPlayAll(songs)
+    },
+    onUpdatePlaylistAutomixSettings: (Playlist, AutomixMode?, Int?) -> Unit = { _, _, _ -> },
+    onSavePlaylistTransition: (Playlist, CustomTransitionOverride) -> Unit = { _, _ -> },
+    onReorderPlaylistTrack: (Playlist, Int, Int) -> Unit = { _, _, _ -> }
 ) {
     when (currentView) {
         is PlaylistViewTarget.Root -> {
@@ -172,23 +195,80 @@ fun PlaylistsTabScreen(
             )
         }
         is PlaylistViewTarget.Custom -> {
+            val playlist = currentView.playlist
+            val songs = currentView.songs
+            var showAutomixRulesDialog by remember(playlist.id) { mutableStateOf(false) }
+            var isEditingTransitions by remember(playlist.id) { mutableStateOf(false) }
+            var editingPair by remember(playlist.id) { mutableStateOf<Pair<Song, Song>?>(null) }
+
+            val ruleParts = buildList {
+                playlist.parsedAutomixMode?.let { add(it.shortLabel) }
+                playlist.transitionDurationSec?.let { add("${it}s") }
+                if (currentView.customTransitions.isNotEmpty()) {
+                    add(stringResource(R.string.playlist_custom_transitions_count, currentView.customTransitions.size))
+                }
+            }
+
             PlaylistDetailView(
-                title = currentView.playlist.name,
-                subtitle = stringResource(R.string.playlist_tracks_count, currentView.songs.size),
+                title = playlist.name,
+                subtitle = stringResource(R.string.playlist_tracks_count, songs.size),
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 iconColor = MaterialTheme.colorScheme.tertiary,
-                songs = currentView.songs,
+                songs = songs,
                 currentPlayingSongId = currentPlayingSongId,
                 isPlaying = isPlaying,
                 onBack = onBackToRoot,
-                onPlayAll = { onPlayAll(currentView.songs) },
-                onShuffleAll = { onShuffleAll(currentView.songs) },
-                onPlaySong = { song -> onPlaySong(song, currentView.songs) },
+                onPlayAll = { onPlayCustomPlaylist(playlist, songs, 0, false) },
+                onShuffleAll = { onPlayCustomPlaylist(playlist, songs, 0, true) },
+                onPlaySong = { song ->
+                    val idx = songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+                    onPlayCustomPlaylist(playlist, songs, idx, false)
+                },
                 onTrackOptionsClick = onTrackOptionsClick,
                 onRemoveTrack = onRemoveFromPlaylist?.let { remover ->
-                    { song -> remover(currentView.playlist, song) }
-                }
+                    { song -> remover(playlist, song) }
+                },
+                rulesSummary = ruleParts.joinToString(" • ").takeIf { it.isNotEmpty() },
+                customTransitions = currentView.customTransitions,
+                isEditingTransitions = isEditingTransitions,
+                onOpenAutomixRules = { showAutomixRulesDialog = true },
+                onToggleEditTransitions = if (!playlist.isSmart && songs.size >= 2) {
+                    { isEditingTransitions = !isEditingTransitions }
+                } else null,
+                onEditTransitionPair = { fromSong, toSong -> editingPair = fromSong to toSong },
+                onReorderTrack = if (!playlist.isSmart) {
+                    { fromIdx, toIdx -> onReorderPlaylistTrack(playlist, fromIdx, toIdx) }
+                } else null
             )
+
+            if (showAutomixRulesDialog) {
+                PlaylistAutomixSettingsDialog(
+                    playlist = playlist,
+                    onSave = { mode, durationSec ->
+                        onUpdatePlaylistAutomixSettings(playlist, mode, durationSec)
+                    },
+                    onDismiss = { showAutomixRulesDialog = false }
+                )
+            }
+
+            editingPair?.let { (fromSong, toSong) ->
+                val key = SavedTransition.key(fromSong.id, toSong.id)
+                CustomTransitionEditorDialog(
+                    fromSong = fromSong,
+                    toSong = toSong,
+                    fromAnalysis = analysisProvider(fromSong.id),
+                    toAnalysis = analysisProvider(toSong.id),
+                    existingOverride = currentView.customTransitions[key],
+                    onSave = { override -> onSavePlaylistTransition(playlist, override) },
+                    onReset = {
+                        onSavePlaylistTransition(
+                            playlist,
+                            CustomTransitionOverride(fromSongId = fromSong.id, toSongId = toSong.id)
+                        )
+                    },
+                    onDismiss = { editingPair = null }
+                )
+            }
         }
         is PlaylistViewTarget.AutomixSet -> {
             val vibe = currentView.vibe
@@ -197,6 +277,8 @@ fun PlaylistsTabScreen(
                 AutomixVibe.CHILL -> Icons.Rounded.Spa to MaterialTheme.colorScheme.secondary
                 AutomixVibe.INSTRUMENTAL -> Icons.Rounded.GraphicEq to MaterialTheme.colorScheme.primary
                 AutomixVibe.NIGHT_DRIVE -> Icons.Rounded.Nightlife to MaterialTheme.colorScheme.primary
+                AutomixVibe.ENERGY_ARC -> Icons.Rounded.Timeline to MaterialTheme.colorScheme.tertiary
+                AutomixVibe.WORKOUT -> Icons.Rounded.FitnessCenter to MaterialTheme.colorScheme.error
             }
             PlaylistDetailView(
                 title = stringResource(vibe.titleRes),
@@ -546,7 +628,14 @@ private fun PlaylistDetailView(
     onRemoveTrack: ((Song) -> Unit)? = null,
     isSmart: Boolean = false,
     onSaveAsPlaylist: (() -> Unit)? = null,
-    onRefreshMix: (() -> Unit)? = null
+    onRefreshMix: (() -> Unit)? = null,
+    rulesSummary: String? = null,
+    customTransitions: Map<String, CustomTransitionOverride> = emptyMap(),
+    isEditingTransitions: Boolean = false,
+    onOpenAutomixRules: (() -> Unit)? = null,
+    onToggleEditTransitions: (() -> Unit)? = null,
+    onEditTransitionPair: ((Song, Song) -> Unit)? = null,
+    onReorderTrack: ((Int, Int) -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Top navigation bar with Back button and playlist info
@@ -607,6 +696,35 @@ private fun PlaylistDetailView(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (rulesSummary != null) {
+                    Text(
+                        text = rulesSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (onToggleEditTransitions != null) {
+                IconButton(onClick = onToggleEditTransitions) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = stringResource(R.string.playlist_transitions_edit),
+                        tint = if (isEditingTransitions) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (onOpenAutomixRules != null) {
+                IconButton(onClick = onOpenAutomixRules) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.playlist_automix_rules_title),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             if (onRefreshMix != null) {
@@ -694,14 +812,102 @@ private fun PlaylistDetailView(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(songs, key = { it.id }) { song ->
-                    com.sona.player.ui.main.SongListItem(
-                        song = song,
-                        isSelected = currentPlayingSongId == song.id,
-                        isPlaying = isPlaying && currentPlayingSongId == song.id,
-                        onClick = { onPlaySong(song) },
-                        onOptionsClick = { onTrackOptionsClick(song) }
-                    )
+                itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                com.sona.player.ui.main.SongListItem(
+                                    song = song,
+                                    isSelected = currentPlayingSongId == song.id,
+                                    isPlaying = isPlaying && currentPlayingSongId == song.id,
+                                    onClick = { onPlaySong(song) },
+                                    onOptionsClick = { onTrackOptionsClick(song) }
+                                )
+                            }
+                            if (isEditingTransitions && onReorderTrack != null) {
+                                IconButton(
+                                    onClick = { onReorderTrack(index, index - 1) },
+                                    enabled = index > 0,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onReorderTrack(index, index + 1) },
+                                    enabled = index < songs.lastIndex,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowDownward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                        }
+
+                        if (index < songs.lastIndex && onEditTransitionPair != null) {
+                            val nextSong = songs[index + 1]
+                            val override = customTransitions[SavedTransition.key(song.id, nextSong.id)]
+                            if (isEditingTransitions || (override != null && !override.isEmpty)) {
+                                val badgeText = if (override != null && !override.isEmpty) {
+                                    val parts = buildList {
+                                        override.tool?.let { add(it.shortBadge) }
+                                        override.durationMs?.let { add("${(it / 1000L)}s") }
+                                        if (override.mixOutMs != null || override.cueInMs != null) {
+                                            add(stringResource(R.string.transition_custom_cues_short))
+                                        }
+                                    }
+                                    parts.joinToString(" • ").ifEmpty { stringResource(R.string.transition_auto_customize) }
+                                } else {
+                                    stringResource(R.string.transition_auto_customize)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (override != null && !override.isEmpty)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                    else
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .padding(start = 68.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onEditTransitionPair(song, nextSong) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (override != null && !override.isEmpty)
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            else
+                                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -758,6 +964,16 @@ private fun AutomixSetCard(
             listOf(Color(0xFF0C192E), Color(0xFF0A101C)),
             Icons.Rounded.Nightlife,
             Color(0xFF42A5F5)
+        )
+        AutomixVibe.ENERGY_ARC -> Triple(
+            listOf(Color(0xFF281238), Color(0xFF140B1F)),
+            Icons.Rounded.Timeline,
+            Color(0xFFFFB74D)
+        )
+        AutomixVibe.WORKOUT -> Triple(
+            listOf(Color(0xFF3A0C14), Color(0xFF1E080C)),
+            Icons.Rounded.FitnessCenter,
+            Color(0xFFEF5350)
         )
     }
 

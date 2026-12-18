@@ -250,4 +250,87 @@ class AutomixEqAudioProcessorTest {
         assertTrue("Vinyl brake LPF (~120 Hz) should attenuate 500 Hz more than bass swap (260 Hz)",
             rmsBrake < rmsBassSwap * 0.65)
     }
+
+    @Test fun highPassRiserSweepsAbove1500Hz() {
+        val proc = processor(1).apply { updateOutgoingEq(0.85f, AutomixTransitionTool.HIGH_PASS_RISER_SLAM) }
+        process(proc, ShortArray(4800) { 0 })
+        val tone1k = ShortArray(4800) { (sin(2 * PI * 1000 * it / 48_000) * 16000).toInt().toShort() }
+        val output = process(proc, tone1k)
+        val rms = kotlin.math.sqrt(output.takeLast(2000).map { it.toDouble() * it }.average())
+        assertTrue("1 kHz tone should be heavily attenuated by HPF riser at t=0.85 (rms=$rms)", rms < 4500.0)
+    }
+
+    @Test fun echoFeedbackHighPassRemovesSubBassRumble() {
+        fun tailRms(freqHz: Int): Double {
+            val proc = processor(1)
+            proc.configureEcho(250f)
+            proc.updateOutgoingEq(0.25f, AutomixTransitionTool.ECHO_OUT)
+            val burst = ShortArray(12_000) { (sin(2 * PI * freqHz * it / 48_000) * 16000).toInt().toShort() }
+            process(proc, burst)
+            proc.updateOutgoingEq(0.50f, AutomixTransitionTool.ECHO_OUT)
+            val silence = process(proc, ShortArray(36_000) { 0 })
+            return kotlin.math.sqrt(silence.takeLast(12_000).map { it.toDouble() * it }.average())
+        }
+        val subRms = tailRms(80)
+        val midRms = tailRms(1000)
+        assertTrue("80 Hz sub-bass echo tail ($subRms) should decay much more than 1 kHz ($midRms)",
+            subRms < midRms * 0.35)
+    }
+
+    @Test fun dspVinylBrakeAndBeatRollPreserveFrameCountAndBoundaryDeterminism() {
+        val samples = ShortArray(8192) { (sin(it * 0.11) * 12000).toInt().toShort() }
+        for (tool in listOf(AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.BEAT_ROLL_DROP, AutomixTransitionTool.DOWNBEAT_DROP_CUT)) {
+            val whole = processor().apply {
+                configureEcho(500f)
+                updateOutgoingEq(0.75f, tool)
+            }
+            val chunked = processor().apply {
+                configureEcho(500f)
+                updateOutgoingEq(0.75f, tool)
+            }
+            // Warm up buffer so loop/brake history is populated identically.
+            val warmup = ShortArray(4800) { (sin(it * 0.05) * 8000).toInt().toShort() }
+            process(whole, warmup)
+            warmup.toList().chunked(256).forEach { process(chunked, it.toShortArray()) }
+            val expected = process(whole, samples)
+            val actual = samples.toList().chunked(256).flatMap {
+                process(chunked, it.toShortArray()).toList()
+            }.toShortArray()
+            assertEquals(samples.size, expected.size)
+            assertArrayEquals("Boundary determinism failed for $tool", expected, actual)
+        }
+    }
+
+    @Test fun crossfadeGainSmoothlyRampsAndReturnsToBitPerfectBypass() {
+        val proc = processor(1)
+        proc.setCrossfadeGain(0.5f)
+        val out = process(proc, ShortArray(4800) { 16000 })
+        assertTrue(kotlin.math.abs(out.last().toInt() - 8000) < 100)
+        proc.setCrossfadeGain(1f)
+        proc.releaseEq()
+        process(proc, ShortArray(48_000) { 16000 })
+        val samples = shortArrayOf(Short.MIN_VALUE, Short.MAX_VALUE, -1, 0, 1, 12345)
+        assertArrayEquals(samples, process(proc, samples))
+    }
+
+    @Test fun timeVaryingVocalDuckAmountControlsAttenuation() {
+        val procZero = processor(1).apply { updateOutgoingEq(0.5f, AutomixTransitionTool.BASS_SWAP_DROP, vocalDucking = true, vocalDuckAmount = 0f) }
+        val procHeavy = processor(1).apply { updateOutgoingEq(0.5f, AutomixTransitionTool.BASS_SWAP_DROP, vocalDucking = true, vocalDuckAmount = 0.65f) }
+        process(procZero, ShortArray(4800) { 0 })
+        process(procHeavy, ShortArray(4800) { 0 })
+        val vocal = ShortArray(4800) { (sin(2 * PI * 1500 * it / 48_000) * 16000).toInt().toShort() }
+        val rmsZero = kotlin.math.sqrt(process(procZero, vocal).takeLast(2000).map { it.toDouble() * it }.average())
+        val rmsHeavy = kotlin.math.sqrt(process(procHeavy, vocal).takeLast(2000).map { it.toDouble() * it }.average())
+        assertTrue("Heavy vocalDuckAmount ($rmsHeavy) should attenuate 1.5 kHz vs zero ($rmsZero)", rmsHeavy < rmsZero * 0.70)
+    }
+
+    @Test fun immediateZeroCrossfadeGainSurvivesFlushAndMutesFirstBuffer() {
+        val proc = processor(2)
+        proc.resetEq()
+        proc.setCrossfadeGain(0f, immediate = true)
+        proc.flush()
+        val loud = ShortArray(4096) { (sin(2 * PI * 440 * it / 48_000) * 24000).toInt().toShort() }
+        val output = process(proc, loud)
+        assertTrue("Every sample in prebuffered muted incoming deck must be 0", output.all { it == 0.toShort() })
+    }
 }

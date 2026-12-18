@@ -69,6 +69,9 @@
     <string name="sort_artist_asc">По исполнителю</string>
     <string name="sort_duration_desc">По длительности (убыв.)</string>
     <string name="sort_duration_asc">По длительности (возр.)</string>
+    <string name="sort_bpm_asc">BPM (по возрастанию)</string>
+    <string name="sort_bpm_desc">BPM (по убыванию)</string>
+    <string name="sort_energy_desc">Энергия (сначала выше)</string>
 
     <!-- Track Options Context Menu -->
     <string name="menu_start_smart_mix">Смарт-микс с трека</string>
@@ -140,6 +143,12 @@
     <string name="vibe_night_drive_title">Ночной драйв</string>
     <string name="vibe_night_drive_sub">Мелодичный грув • 100-128 BPM</string>
     <string name="vibe_night_drive_desc">Гипнотичные ритмы и гармоничные переходы для вечерней поездки.</string>
+    <string name="vibe_energy_arc_title">Волна энергии</string>
+    <string name="vibe_energy_arc_sub">Разогрев → Пик → Спад</string>
+    <string name="vibe_energy_arc_desc">Продуманный сет с плавным разогревом, кульминацией на пике энергии и мягким завершением.</string>
+    <string name="vibe_workout_title">Тренировка</string>
+    <string name="vibe_workout_sub">Высокий темп • 125-148 BPM</string>
+    <string name="vibe_workout_desc">Энергичные треки и быстрый ритм для бега и интенсивных тренировок.</string>
     <string name="smart_badge">СМАРТ-МИКС</string>
     <string name="smart_mix_save_action">Сохранить как смарт-плейлист</string>
     <string name="smart_mix_saved_toast">Смарт-микс сохранен в плейлисты</string>
@@ -255,4 +264,36 @@
     <string name="settings_lyrics_online_desc">Автоматически искать синхронизированные тексты в LRCLIB при отсутствии локальных файлов</string>
     <string name="settings_lyrics_wifi_only_title">Только по Wi-Fi</string>
     <string name="settings_lyrics_wifi_only_desc">Экономить мобильный трафик, загружая тексты только по Wi-Fi</string>
+
+    <!-- Library Filters -->
+    <string name="filter_all">Все</string>
+    <string name="filter_bpm_label">BPM</string>
+    <string name="filter_bpm_chill">&lt; 100 BPM</string>
+    <string name="filter_bpm_mid">100–120 BPM</string>
+    <string name="filter_bpm_upbeat">120–135 BPM</string>
+    <string name="filter_bpm_fast">&gt; 135 BPM</string>
+    <string name="filter_energy_label">Энергия</string>
+    <string name="filter_energy_low">Спокойные</string>
+    <string name="filter_energy_medium">Средние</string>
+    <string name="filter_energy_high">Мощные</string>
+    <string name="filter_key_label">Ключ</string>
+    <string name="filter_clear">Сбросить</string>
+
+    <!-- Per-Playlist Automix Rules & Custom Transitions -->
+    <string name="playlist_automix_rules_title">Правила автомикса плейлиста</string>
+    <string name="playlist_automix_mode_label">Режим автомикса</string>
+    <string name="playlist_automix_default">По умолчанию</string>
+    <string name="playlist_automix_custom_duration">Своя длительность перехода</string>
+    <string name="playlist_transitions_edit">Настроить переходы</string>
+    <string name="playlist_custom_transitions_count">%1$d каст.</string>
+    <string name="transition_editor_title">Кастомный переход</string>
+    <string name="transition_tool_label">Стиль перехода</string>
+    <string name="transition_auto">Авто</string>
+    <string name="transition_auto_customize">Авто-переход • Нажмите для настройки</string>
+    <string name="transition_duration_label">Длительность сведе́ния</string>
+    <string name="transition_custom_cues_label">Свои точки входа/выхода</string>
+    <string name="transition_custom_cues_short">Свои метки</string>
+    <string name="transition_mix_out_label">Точка выхода: %1$s</string>
+    <string name="transition_cue_in_label">Точка входа: %1$s</string>
+    <string name="action_reset">Сброс</string>
 </resources>

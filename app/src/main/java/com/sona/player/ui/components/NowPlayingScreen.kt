@@ -173,12 +173,17 @@ fun NowPlayingScreen(
     val activeNextAnalysis = automixState.nextMatchedAnalysis?.takeIf { it.songId == nextId }
         ?: nextId?.let { automixState.analyzedTracks[it] }
     val transitionPreview by produceState<TransitionPlan?>(null,
-        activeTrackAnalysis, activeNextAnalysis, automixState.mode, automixState.entryPositionMs, automixState.preferences) {
+        activeTrackAnalysis, activeNextAnalysis, automixState.mode, automixState.entryPositionMs,
+        automixState.preferences, automixState.customTransitions) {
         value = null
         if (activeTrackAnalysis != null && activeNextAnalysis != null) {
+            val override = automixState.customTransitions[
+                com.sona.player.automix.SavedTransition.key(activeTrackAnalysis.songId, activeNextAnalysis.songId)
+            ]
             value = withContext(Dispatchers.Default) {
                 TransitionPlanner.plan(activeTrackAnalysis, activeNextAnalysis, automixState.mode,
-                    entryPositionMs = automixState.entryPositionMs, preferences = automixState.preferences)
+                    entryPositionMs = automixState.entryPositionMs, preferences = automixState.preferences,
+                    override = override)
             }
         }
     }

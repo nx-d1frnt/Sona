@@ -69,6 +69,9 @@
     <string name="sort_artist_asc">By artist</string>
     <string name="sort_duration_desc">Duration (longest first)</string>
     <string name="sort_duration_asc">Duration (shortest first)</string>
+    <string name="sort_bpm_asc">BPM (slowest first)</string>
+    <string name="sort_bpm_desc">BPM (fastest first)</string>
+    <string name="sort_energy_desc">Energy (highest first)</string>
 
     <!-- Track Options Context Menu -->
     <string name="menu_start_smart_mix">Start Smart Mix</string>
@@ -140,6 +143,12 @@
     <string name="vibe_night_drive_title">Night Drive</string>
     <string name="vibe_night_drive_sub">Melodic Grooves • 100-128 BPM</string>
     <string name="vibe_night_drive_desc">Hypnotic rhythms and steady melodic progressions crafted for late night cruising.</string>
+    <string name="vibe_energy_arc_title">Energy Arc</string>
+    <string name="vibe_energy_arc_sub">Warm-up → Peak → Cooldown</string>
+    <string name="vibe_energy_arc_desc">A curated DJ journey that builds from an easy warm-up to a high-energy peak and cools down smoothly.</string>
+    <string name="vibe_workout_title">Workout</string>
+    <string name="vibe_workout_sub">High-Tempo • 125-148 BPM</string>
+    <string name="vibe_workout_desc">Fast, driving beats and high-intensity tracks to keep your pace locked in.</string>
     <string name="smart_badge">SMART MIX</string>
     <string name="smart_mix_save_action">Save as Smart Playlist</string>
     <string name="smart_mix_saved_toast">Smart mix saved to your playlists</string>
@@ -331,4 +340,36 @@
     <string name="settings_lyrics_online_desc">Automatically fetch synchronized lyrics from LRCLIB when no local lyrics exist</string>
     <string name="settings_lyrics_wifi_only_title">Download over Wi-Fi only</string>
     <string name="settings_lyrics_wifi_only_desc">Save mobile data by downloading lyrics only on Wi-Fi networks</string>
+
+    <!-- Library Filters -->
+    <string name="filter_all">All</string>
+    <string name="filter_bpm_label">BPM</string>
+    <string name="filter_bpm_chill">&lt; 100 BPM</string>
+    <string name="filter_bpm_mid">100–120 BPM</string>
+    <string name="filter_bpm_upbeat">120–135 BPM</string>
+    <string name="filter_bpm_fast">&gt; 135 BPM</string>
+    <string name="filter_energy_label">Energy</string>
+    <string name="filter_energy_low">Low Energy</string>
+    <string name="filter_energy_medium">Medium Energy</string>
+    <string name="filter_energy_high">High Energy</string>
+    <string name="filter_key_label">Key</string>
+    <string name="filter_clear">Clear</string>
+
+    <!-- Per-Playlist Automix Rules & Custom Transitions -->
+    <string name="playlist_automix_rules_title">Playlist Automix Rules</string>
+    <string name="playlist_automix_mode_label">Automix Mode</string>
+    <string name="playlist_automix_default">Default (Global)</string>
+    <string name="playlist_automix_custom_duration">Custom Transition Duration</string>
+    <string name="playlist_transitions_edit">Edit Transitions</string>
+    <string name="playlist_custom_transitions_count">%1$d custom</string>
+    <string name="transition_editor_title">Custom Transition</string>
+    <string name="transition_tool_label">Transition Style</string>
+    <string name="transition_auto">Auto</string>
+    <string name="transition_auto_customize">Auto transition • Tap to customize</string>
+    <string name="transition_duration_label">Overlap Duration</string>
+    <string name="transition_custom_cues_label">Custom Cue Points</string>
+    <string name="transition_custom_cues_short">Custom cues</string>
+    <string name="transition_mix_out_label">Mix-Out Point: %1$s</string>
+    <string name="transition_cue_in_label">Cue-In Point: %1$s</string>
+    <string name="action_reset">Reset</string>
 </resources>

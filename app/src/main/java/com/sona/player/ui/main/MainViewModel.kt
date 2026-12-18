@@ -5,12 +5,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sona.player.automix.AutomixMode
 import com.sona.player.automix.AutomixVibe
+import com.sona.player.automix.CustomTransitionOverride
+import com.sona.player.automix.PlaylistPlaybackConfig
 import com.sona.player.automix.ShuffleMode
 import com.sona.player.automix.automixPreferences
 import com.sona.player.automix.SmartMixGenerator
 import com.sona.player.automix.TrackAnalysis
 import com.sona.player.data.model.Album
 import com.sona.player.data.model.Artist
+import com.sona.player.data.model.BpmFilter
+import com.sona.player.data.model.EnergyFilter
+import com.sona.player.data.model.LibraryTrackFilter
 import com.sona.player.data.model.Playlist
 import com.sona.player.data.model.Song
 import com.sona.player.data.model.SortOrder
@@ -129,6 +134,19 @@ class MainViewModel(
     private val _sortOrder = MutableStateFlow(SortOrder.TITLE_ASC)
     val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
 
+    private val _trackFilter = MutableStateFlow(LibraryTrackFilter())
+    val trackFilter: StateFlow<LibraryTrackFilter> = _trackFilter.asStateFlow()
+
+    val availableCamelotKeys: StateFlow<List<String>> = combine(
+        activeSongs,
+        playerManager.libraryAnalysis
+    ) { songs, _ ->
+        songs.mapNotNull { playerManager.getCachedAnalysis(it.id)?.musicalKey }
+            .distinctBy { it.camelotLabel }
+            .sortedWith(compareBy({ it.camelotNumber }, { it.minor }))
+            .map { it.camelotLabel }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _selectedTab = MutableStateFlow(MainNavTab.HOME)
     val selectedTab: StateFlow<MainNavTab> = _selectedTab.asStateFlow()
 
@@ -163,25 +181,41 @@ class MainViewModel(
     private val _hasPermission = MutableStateFlow(false)
 
     // Main sorted and filtered song list
+    @Suppress("UNCHECKED_CAST")
     val uiState: StateFlow<LibraryUiState> = combine(
         activeSongs,
         _searchQuery,
         _sortOrder,
+        _trackFilter,
+        playerManager.libraryAnalysis,
         _isLoading,
         _hasPermission
-    ) { songs, query, sort, loading, hasPermission ->
+    ) { args ->
+        val songs = args[0] as List<Song>
+        val query = args[1] as String
+        val sort = args[2] as SortOrder
+        val filter = args[3] as LibraryTrackFilter
+        val loading = args[5] as Boolean
+        val hasPermission = args[6] as Boolean
         when {
             !hasPermission -> LibraryUiState.PermissionRequired
             loading -> LibraryUiState.Loading
             songs.isEmpty() -> LibraryUiState.Empty
             else -> {
-                val filtered = if (query.isBlank()) {
+                val queryFiltered = if (query.isBlank()) {
                     songs
                 } else {
                     songs.filter {
                         it.title.contains(query, ignoreCase = true) ||
                         it.artist.contains(query, ignoreCase = true) ||
                         it.album.contains(query, ignoreCase = true)
+                    }
+                }
+                val filtered = if (!filter.isActive) {
+                    queryFiltered
+                } else {
+                    queryFiltered.filter { song ->
+                        filter.matches(playerManager.getCachedAnalysis(song.id))
                     }
                 }
 
@@ -193,6 +227,24 @@ class MainViewModel(
                     SortOrder.ARTIST_ASC -> filtered.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
                     SortOrder.DURATION_DESC -> filtered.sortedByDescending { it.durationMs }
                     SortOrder.DURATION_ASC -> filtered.sortedBy { it.durationMs }
+                    SortOrder.BPM_ASC -> filtered.sortedWith(
+                        compareBy<Song> {
+                            val bpm = playerManager.getCachedAnalysis(it.id)?.bpm ?: 0f
+                            if (bpm.isFinite() && bpm > 0f) bpm else Float.MAX_VALUE
+                        }.thenBy { it.title.lowercase() }
+                    )
+                    SortOrder.BPM_DESC -> filtered.sortedWith(
+                        compareByDescending<Song> {
+                            val bpm = playerManager.getCachedAnalysis(it.id)?.bpm ?: 0f
+                            if (bpm.isFinite() && bpm > 0f) bpm else -1f
+                        }.thenBy { it.title.lowercase() }
+                    )
+                    SortOrder.ENERGY_DESC -> filtered.sortedWith(
+                        compareByDescending<Song> {
+                            val energy = playerManager.getCachedAnalysis(it.id)?.energy ?: -1f
+                            if (energy.isFinite() && energy >= 0f) energy else -1f
+                        }.thenBy { it.title.lowercase() }
+                    )
                 }
                 LibraryUiState.Success(sorted)
             }
@@ -338,6 +390,22 @@ class MainViewModel(
 
     fun setSortOrder(order: SortOrder) {
         _sortOrder.value = order
+    }
+
+    fun setBpmFilter(bpm: BpmFilter) {
+        _trackFilter.value = _trackFilter.value.copy(bpm = bpm)
+    }
+
+    fun setEnergyFilter(energy: EnergyFilter) {
+        _trackFilter.value = _trackFilter.value.copy(energy = energy)
+    }
+
+    fun setCamelotKeyFilter(key: String?) {
+        _trackFilter.value = _trackFilter.value.copy(camelotKey = key)
+    }
+
+    fun clearTrackFilters() {
+        _trackFilter.value = LibraryTrackFilter()
     }
 
     fun selectTab(tab: MainNavTab) {
@@ -623,7 +691,91 @@ class MainViewModel(
                 val idMap = _rawSongs.value.associateBy { it.id }
                 songs = trackIds.mapNotNull { idMap[it] }
             }
-            _playlistViewTarget.value = PlaylistViewTarget.Custom(playlist.copy(trackCount = songs.size), songs)
+            val transitions = userLibraryRepository.getPlaylistTransitions(playlist.id)
+            _playlistViewTarget.value = PlaylistViewTarget.Custom(
+                playlist = playlist.copy(trackCount = songs.size),
+                songs = songs,
+                customTransitions = transitions
+            )
+        }
+    }
+
+    fun playCustomPlaylist(playlist: Playlist, songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            val transitions = (playlistViewTarget.value as? PlaylistViewTarget.Custom)
+                ?.takeIf { it.playlist.id == playlist.id }
+                ?.customTransitions
+                ?: userLibraryRepository.getPlaylistTransitions(playlist.id)
+            val listToPlay = if (shuffle) songs.shuffled() else songs
+            val config = PlaylistPlaybackConfig(
+                playlistId = playlist.id,
+                automixModeOverride = playlist.parsedAutomixMode,
+                transitionDurationMsOverride = playlist.transitionDurationSec?.let { it * 1000L },
+                customTransitions = if (shuffle) emptyMap() else transitions
+            )
+            playerManager.playQueue(listToPlay, startIndex, config)
+        }
+    }
+
+    fun updatePlaylistAutomixSettings(playlist: Playlist, automixMode: AutomixMode?, transitionDurationSec: Int?) {
+        viewModelScope.launch {
+            val modeName = automixMode?.name
+            val duration = if (automixMode == AutomixMode.OFF) null else transitionDurationSec
+            userLibraryRepository.updatePlaylistAutomixSettings(playlist.id, modeName, duration)
+            val currentTarget = _playlistViewTarget.value
+            val updatedPlaylist = playlist.copy(automixMode = modeName, transitionDurationSec = duration)
+            val transitions = if (currentTarget is PlaylistViewTarget.Custom && currentTarget.playlist.id == playlist.id) {
+                _playlistViewTarget.value = currentTarget.copy(playlist = updatedPlaylist)
+                currentTarget.customTransitions
+            } else {
+                userLibraryRepository.getPlaylistTransitions(playlist.id)
+            }
+            playerManager.updateActivePlaylistConfig(
+                playlist.id,
+                PlaylistPlaybackConfig(
+                    playlistId = playlist.id,
+                    automixModeOverride = updatedPlaylist.parsedAutomixMode,
+                    transitionDurationMsOverride = updatedPlaylist.transitionDurationSec?.let { it * 1000L },
+                    customTransitions = transitions
+                )
+            )
+        }
+    }
+
+    fun savePlaylistTransition(playlist: Playlist, override: CustomTransitionOverride) {
+        viewModelScope.launch {
+            userLibraryRepository.setPlaylistTransition(playlist.id, override)
+            val transitions = userLibraryRepository.getPlaylistTransitions(playlist.id)
+            val currentTarget = _playlistViewTarget.value
+            if (currentTarget is PlaylistViewTarget.Custom && currentTarget.playlist.id == playlist.id) {
+                _playlistViewTarget.value = currentTarget.copy(customTransitions = transitions)
+            }
+            playerManager.updateActivePlaylistConfig(
+                playlist.id,
+                PlaylistPlaybackConfig(
+                    playlistId = playlist.id,
+                    automixModeOverride = playlist.parsedAutomixMode,
+                    transitionDurationMsOverride = playlist.transitionDurationSec?.let { it * 1000L },
+                    customTransitions = transitions
+                )
+            )
+        }
+    }
+
+    fun reorderPlaylistTrack(playlist: Playlist, fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch {
+            val currentTarget = _playlistViewTarget.value as? PlaylistViewTarget.Custom ?: return@launch
+            if (currentTarget.playlist.id != playlist.id) return@launch
+            val mutable = currentTarget.songs.toMutableList()
+            if (fromIndex !in mutable.indices || toIndex !in mutable.indices || fromIndex == toIndex) return@launch
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
+            userLibraryRepository.updatePlaylistTracks(playlist.id, mutable.map { it.id })
+            _playlistViewTarget.value = currentTarget.copy(
+                playlist = currentTarget.playlist.copy(trackCount = mutable.size),
+                songs = mutable
+            )
         }
     }
 

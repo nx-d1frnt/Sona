@@ -133,4 +133,13 @@ internal object LoudnessNormalizer {
         // Leave sample headroom; the linked limiter in the DSP also catches unmeasured peaks.
         return min(10.0.pow(correctionDb / 20.0).toFloat(), 0.89f / section.samplePeak).coerceIn(0.1f, 2f)
     }
+
+    /** Local energy estimate at [positionMs] blending measured LUFS with whole-track energy. */
+    fun localEnergy(track: TrackAnalysis, positionMs: Long): Float {
+        val section = track.loudnessSections.firstOrNull {
+            positionMs in it.startMs until it.endMs && it.lufs.isFinite() && it.lufs >= -55f
+        } ?: return track.energy
+        val lufsEnergy = ((section.lufs + 28f) / 22f).coerceIn(0f, 1f)
+        return (0.6f * lufsEnergy + 0.4f * track.energy).coerceIn(0f, 1f)
+    }
 }

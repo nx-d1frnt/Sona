@@ -4,6 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.sona.player.automix.AutomixTransitionTool
+import com.sona.player.automix.CustomTransitionOverride
+import com.sona.player.automix.SavedTransition
 import com.sona.player.data.model.Playlist
 
 class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
@@ -14,7 +17,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_user_library.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
 
         // Favorites table
         private const val TABLE_FAVORITES = "favorites"
@@ -28,6 +31,8 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_PLAYLIST_CREATED_AT = "created_at"
         private const val COL_PLAYLIST_SMART_TYPE = "smart_type"
         private const val COL_PLAYLIST_SEED_SONG_ID = "seed_song_id"
+        private const val COL_PLAYLIST_AUTOMIX_MODE = "automix_mode"
+        private const val COL_PLAYLIST_TRANSITION_DURATION_SEC = "transition_duration_sec"
 
         // Playlist tracks
         private const val TABLE_PLAYLIST_TRACKS = "playlist_tracks"
@@ -35,6 +40,16 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_PT_SONG_ID = "song_id"
         private const val COL_PT_POSITION = "position"
         private const val COL_PT_ADDED_AT = "added_at"
+
+        // Playlist custom transitions
+        private const val TABLE_PLAYLIST_TRANSITIONS = "playlist_transitions"
+        private const val COL_PTR_PLAYLIST_ID = "playlist_id"
+        private const val COL_PTR_FROM_SONG_ID = "from_song_id"
+        private const val COL_PTR_TO_SONG_ID = "to_song_id"
+        private const val COL_PTR_TOOL = "transition_tool"
+        private const val COL_PTR_DURATION_MS = "duration_ms"
+        private const val COL_PTR_MIX_OUT_MS = "mix_out_ms"
+        private const val COL_PTR_CUE_IN_MS = "cue_in_ms"
 
         // Play stats table
         private const val TABLE_PLAY_STATS = "play_stats"
@@ -69,7 +84,25 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 $COL_PLAYLIST_NAME TEXT NOT NULL,
                 $COL_PLAYLIST_CREATED_AT INTEGER NOT NULL,
                 $COL_PLAYLIST_SMART_TYPE TEXT DEFAULT NULL,
-                $COL_PLAYLIST_SEED_SONG_ID INTEGER DEFAULT NULL
+                $COL_PLAYLIST_SEED_SONG_ID INTEGER DEFAULT NULL,
+                $COL_PLAYLIST_AUTOMIX_MODE TEXT DEFAULT NULL,
+                $COL_PLAYLIST_TRANSITION_DURATION_SEC INTEGER DEFAULT NULL
+            );
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PLAYLIST_TRANSITIONS (
+                $COL_PTR_PLAYLIST_ID INTEGER NOT NULL,
+                $COL_PTR_FROM_SONG_ID INTEGER NOT NULL,
+                $COL_PTR_TO_SONG_ID INTEGER NOT NULL,
+                $COL_PTR_TOOL TEXT DEFAULT NULL,
+                $COL_PTR_DURATION_MS INTEGER DEFAULT NULL,
+                $COL_PTR_MIX_OUT_MS INTEGER DEFAULT NULL,
+                $COL_PTR_CUE_IN_MS INTEGER DEFAULT NULL,
+                PRIMARY KEY ($COL_PTR_PLAYLIST_ID, $COL_PTR_FROM_SONG_ID, $COL_PTR_TO_SONG_ID),
+                FOREIGN KEY ($COL_PTR_PLAYLIST_ID) REFERENCES $TABLE_PLAYLISTS($COL_PLAYLIST_ID) ON DELETE CASCADE
             );
             """.trimIndent()
         )
@@ -102,6 +135,25 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE $TABLE_PLAYLISTS ADD COLUMN $COL_PLAYLIST_SMART_TYPE TEXT DEFAULT NULL")
             db.execSQL("ALTER TABLE $TABLE_PLAYLISTS ADD COLUMN $COL_PLAYLIST_SEED_SONG_ID INTEGER DEFAULT NULL")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE $TABLE_PLAYLISTS ADD COLUMN $COL_PLAYLIST_AUTOMIX_MODE TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE $TABLE_PLAYLISTS ADD COLUMN $COL_PLAYLIST_TRANSITION_DURATION_SEC INTEGER DEFAULT NULL")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_PLAYLIST_TRANSITIONS (
+                    $COL_PTR_PLAYLIST_ID INTEGER NOT NULL,
+                    $COL_PTR_FROM_SONG_ID INTEGER NOT NULL,
+                    $COL_PTR_TO_SONG_ID INTEGER NOT NULL,
+                    $COL_PTR_TOOL TEXT DEFAULT NULL,
+                    $COL_PTR_DURATION_MS INTEGER DEFAULT NULL,
+                    $COL_PTR_MIX_OUT_MS INTEGER DEFAULT NULL,
+                    $COL_PTR_CUE_IN_MS INTEGER DEFAULT NULL,
+                    PRIMARY KEY ($COL_PTR_PLAYLIST_ID, $COL_PTR_FROM_SONG_ID, $COL_PTR_TO_SONG_ID),
+                    FOREIGN KEY ($COL_PTR_PLAYLIST_ID) REFERENCES $TABLE_PLAYLISTS($COL_PLAYLIST_ID) ON DELETE CASCADE
+                );
+                """.trimIndent()
+            )
         }
     }
 
@@ -169,6 +221,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val query = """
             SELECT p.$COL_PLAYLIST_ID, p.$COL_PLAYLIST_NAME, p.$COL_PLAYLIST_CREATED_AT,
                    p.$COL_PLAYLIST_SMART_TYPE, p.$COL_PLAYLIST_SEED_SONG_ID,
+                   p.$COL_PLAYLIST_AUTOMIX_MODE, p.$COL_PLAYLIST_TRANSITION_DURATION_SEC,
                    COUNT(pt.$COL_PT_SONG_ID) AS track_count
             FROM $TABLE_PLAYLISTS p
             LEFT JOIN $TABLE_PLAYLIST_TRACKS pt ON p.$COL_PLAYLIST_ID = pt.$COL_PT_PLAYLIST_ID
@@ -182,10 +235,13 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             val createdCol = cursor.getColumnIndexOrThrow(COL_PLAYLIST_CREATED_AT)
             val smartTypeCol = cursor.getColumnIndexOrThrow(COL_PLAYLIST_SMART_TYPE)
             val seedSongIdCol = cursor.getColumnIndexOrThrow(COL_PLAYLIST_SEED_SONG_ID)
+            val automixModeCol = cursor.getColumnIndexOrThrow(COL_PLAYLIST_AUTOMIX_MODE)
+            val transitionDurationCol = cursor.getColumnIndexOrThrow(COL_PLAYLIST_TRANSITION_DURATION_SEC)
             val countCol = cursor.getColumnIndexOrThrow("track_count")
 
             while (cursor.moveToNext()) {
                 val seedSongId = if (!cursor.isNull(seedSongIdCol)) cursor.getLong(seedSongIdCol) else null
+                val transitionDurationSec = if (!cursor.isNull(transitionDurationCol)) cursor.getInt(transitionDurationCol) else null
                 playlists.add(
                     Playlist(
                         id = cursor.getLong(idCol),
@@ -193,7 +249,9 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
                         trackCount = cursor.getInt(countCol),
                         createdAt = cursor.getLong(createdCol),
                         smartType = cursor.getString(smartTypeCol),
-                        seedSongId = seedSongId
+                        seedSongId = seedSongId,
+                        automixMode = cursor.getString(automixModeCol),
+                        transitionDurationSec = transitionDurationSec
                     )
                 )
             }
@@ -320,6 +378,81 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             TABLE_PLAYLIST_TRACKS,
             "$COL_PT_PLAYLIST_ID = ? AND $COL_PT_SONG_ID = ?",
             arrayOf(playlistId.toString(), songId.toString())
+        ) > 0
+    }
+
+    fun updatePlaylistAutomixSettings(
+        playlistId: Long,
+        automixMode: String?,
+        transitionDurationSec: Int?
+    ): Boolean {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            if (automixMode != null) put(COL_PLAYLIST_AUTOMIX_MODE, automixMode) else putNull(COL_PLAYLIST_AUTOMIX_MODE)
+            if (transitionDurationSec != null) put(COL_PLAYLIST_TRANSITION_DURATION_SEC, transitionDurationSec) else putNull(COL_PLAYLIST_TRANSITION_DURATION_SEC)
+        }
+        return db.update(TABLE_PLAYLISTS, values, "$COL_PLAYLIST_ID = ?", arrayOf(playlistId.toString())) > 0
+    }
+
+    fun getPlaylistTransitions(playlistId: Long): Map<String, CustomTransitionOverride> {
+        val result = mutableMapOf<String, CustomTransitionOverride>()
+        val db = readableDatabase
+        db.query(
+            TABLE_PLAYLIST_TRANSITIONS,
+            arrayOf(COL_PTR_FROM_SONG_ID, COL_PTR_TO_SONG_ID, COL_PTR_TOOL, COL_PTR_DURATION_MS, COL_PTR_MIX_OUT_MS, COL_PTR_CUE_IN_MS),
+            "$COL_PTR_PLAYLIST_ID = ?",
+            arrayOf(playlistId.toString()),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            val fromCol = cursor.getColumnIndexOrThrow(COL_PTR_FROM_SONG_ID)
+            val toCol = cursor.getColumnIndexOrThrow(COL_PTR_TO_SONG_ID)
+            val toolCol = cursor.getColumnIndexOrThrow(COL_PTR_TOOL)
+            val durCol = cursor.getColumnIndexOrThrow(COL_PTR_DURATION_MS)
+            val outCol = cursor.getColumnIndexOrThrow(COL_PTR_MIX_OUT_MS)
+            val cueCol = cursor.getColumnIndexOrThrow(COL_PTR_CUE_IN_MS)
+            while (cursor.moveToNext()) {
+                val fromId = cursor.getLong(fromCol)
+                val toId = cursor.getLong(toCol)
+                val tool = if (!cursor.isNull(toolCol)) {
+                    runCatching { AutomixTransitionTool.valueOf(cursor.getString(toolCol)) }.getOrNull()
+                } else null
+                val durationMs = if (!cursor.isNull(durCol)) cursor.getLong(durCol) else null
+                val mixOutMs = if (!cursor.isNull(outCol)) cursor.getLong(outCol) else null
+                val cueInMs = if (!cursor.isNull(cueCol)) cursor.getLong(cueCol) else null
+                val override = CustomTransitionOverride(fromId, toId, tool, durationMs, mixOutMs, cueInMs)
+                if (!override.isEmpty) {
+                    result[SavedTransition.key(fromId, toId)] = override
+                }
+            }
+        }
+        return result
+    }
+
+    fun setPlaylistTransition(playlistId: Long, override: CustomTransitionOverride): Boolean {
+        if (override.isEmpty) {
+            return clearPlaylistTransition(playlistId, override.fromSongId, override.toSongId)
+        }
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COL_PTR_PLAYLIST_ID, playlistId)
+            put(COL_PTR_FROM_SONG_ID, override.fromSongId)
+            put(COL_PTR_TO_SONG_ID, override.toSongId)
+            if (override.tool != null) put(COL_PTR_TOOL, override.tool.name) else putNull(COL_PTR_TOOL)
+            if (override.durationMs != null) put(COL_PTR_DURATION_MS, override.durationMs) else putNull(COL_PTR_DURATION_MS)
+            if (override.mixOutMs != null) put(COL_PTR_MIX_OUT_MS, override.mixOutMs) else putNull(COL_PTR_MIX_OUT_MS)
+            if (override.cueInMs != null) put(COL_PTR_CUE_IN_MS, override.cueInMs) else putNull(COL_PTR_CUE_IN_MS)
+        }
+        return db.insertWithOnConflict(TABLE_PLAYLIST_TRANSITIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L
+    }
+
+    fun clearPlaylistTransition(playlistId: Long, fromSongId: Long, toSongId: Long): Boolean {
+        val db = writableDatabase
+        return db.delete(
+            TABLE_PLAYLIST_TRANSITIONS,
+            "$COL_PTR_PLAYLIST_ID = ? AND $COL_PTR_FROM_SONG_ID = ? AND $COL_PTR_TO_SONG_ID = ?",
+            arrayOf(playlistId.toString(), fromSongId.toString(), toSongId.toString())
         ) > 0
     }
 

@@ -1,6 +1,7 @@
 package com.sona.player.data.repository
 
 import android.content.Context
+import com.sona.player.automix.CustomTransitionOverride
 import com.sona.player.data.database.UserLibraryDatabaseHelper
 import com.sona.player.data.model.Album
 import com.sona.player.data.model.Artist
@@ -113,6 +114,30 @@ class UserLibraryRepository(private val context: Context) {
             _playlists.value = dbHelper.getAllPlaylists()
         }
         success
+    }
+
+    suspend fun updatePlaylistAutomixSettings(
+        playlistId: Long,
+        automixMode: String?,
+        transitionDurationSec: Int?
+    ): Boolean = withContext(Dispatchers.IO) {
+        val success = dbHelper.updatePlaylistAutomixSettings(playlistId, automixMode, transitionDurationSec)
+        if (success) {
+            _playlists.value = dbHelper.getAllPlaylists()
+        }
+        success
+    }
+
+    suspend fun getPlaylistTransitions(playlistId: Long): Map<String, CustomTransitionOverride> = withContext(Dispatchers.IO) {
+        dbHelper.getPlaylistTransitions(playlistId)
+    }
+
+    suspend fun setPlaylistTransition(playlistId: Long, override: CustomTransitionOverride): Boolean = withContext(Dispatchers.IO) {
+        dbHelper.setPlaylistTransition(playlistId, override)
+    }
+
+    suspend fun clearPlaylistTransition(playlistId: Long, fromSongId: Long, toSongId: Long): Boolean = withContext(Dispatchers.IO) {
+        dbHelper.clearPlaylistTransition(playlistId, fromSongId, toSongId)
     }
 
     suspend fun recordPlay(songId: Long) = withContext(Dispatchers.IO) {

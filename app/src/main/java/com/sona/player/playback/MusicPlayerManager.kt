@@ -7,6 +7,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.sona.player.automix.AutomixTransitionState
+import com.sona.player.automix.PlaylistPlaybackConfig
 import com.sona.player.automix.ShuffleMode
 import com.sona.player.data.model.Song
 import kotlinx.coroutines.flow.StateFlow
@@ -53,8 +54,12 @@ class MusicPlayerManager(private val context: Context) {
         controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
     }
 
-    fun playQueue(songs: List<Song>, startIndex: Int = 0) {
-        engine.playQueue(songs, startIndex)
+    fun playQueue(songs: List<Song>, startIndex: Int = 0, playlistConfig: PlaylistPlaybackConfig? = null) {
+        engine.playQueue(songs, startIndex, playlistConfig)
+    }
+
+    fun updateActivePlaylistConfig(playlistId: Long, config: PlaylistPlaybackConfig) {
+        engine.updateActivePlaylistConfig(playlistId, config)
     }
 
     fun togglePlayPause() = engine.togglePlayPause()
