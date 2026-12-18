@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -25,10 +26,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,10 +52,12 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -61,6 +66,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -112,6 +118,10 @@ fun NowPlayingScreen(
     isShuffle: Boolean,
     shuffleMode: ShuffleMode = ShuffleMode.OFF,
     repeatMode: Int,
+    playbackSpeed: Float = 1.0f,
+    onPlaybackSpeedChange: (Float) -> Unit = {},
+    preservePitch: Boolean = true,
+    onPreservePitchChange: (Boolean) -> Unit = {},
     queue: List<Song> = emptyList(),
     currentIndex: Int = 0,
     automixState: AutomixTransitionState = AutomixTransitionState(),
@@ -811,6 +821,99 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
+                    }
+
+                    var showSpeedDialog by remember { mutableStateOf(false) }
+
+                    // Speed pill
+                    val isCustomSpeed = kotlin.math.abs(playbackSpeed - 1f) > 0.01f
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isCustomSpeed) palette.primaryContainer.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { showSpeedDialog = true }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            val speedText = if (kotlin.math.abs(playbackSpeed - 1f) <= 0.01f) "1x" else "%.2gx".format(playbackSpeed)
+                            Text(
+                                text = speedText,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCustomSpeed) palette.onPrimaryContainer else Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+
+                    if (showSpeedDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showSpeedDialog = false },
+                            title = {
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(com.sona.player.R.string.playback_speed_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "%.2fx".format(playbackSpeed),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f).forEach { preset ->
+                                            FilterChip(
+                                                selected = kotlin.math.abs(playbackSpeed - preset) < 0.02f,
+                                                onClick = { onPlaybackSpeedChange(preset) },
+                                                label = { Text("${preset}x") }
+                                            )
+                                        }
+                                    }
+                                    Slider(
+                                        value = playbackSpeed.coerceIn(0.5f, 2.0f),
+                                        onValueChange = onPlaybackSpeedChange,
+                                        valueRange = 0.5f..2.0f
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = androidx.compose.ui.res.stringResource(com.sona.player.R.string.tempo_preserve_pitch),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        androidx.compose.material3.Switch(
+                                            checked = preservePitch,
+                                            onCheckedChange = onPreservePitchChange
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showSpeedDialog = false }) {
+                                    Text(androidx.compose.ui.res.stringResource(com.sona.player.R.string.action_save))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    onPlaybackSpeedChange(1.0f)
+                                    showSpeedDialog = false
+                                }) {
+                                    Text(androidx.compose.ui.res.stringResource(com.sona.player.R.string.action_reset))
+                                }
+                            }
+                        )
                     }
 
                     // Кнопка меню (More) справа

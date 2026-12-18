@@ -168,8 +168,10 @@ internal object TransitionPlanner {
             val overrideRatios = if (finalTool == AutomixTransitionTool.ECHO_OUT || finalTool == AutomixTransitionTool.VINYL_BRAKE ||
                 finalTool == AutomixTransitionTool.DOWNBEAT_DROP_CUT) 1f to 1f
                 else MusicalCueSelector.tempoRatiosAt(from, to, finalOut, finalCue)
-            val overrideOutVoice = MusicalCueSelector.vocalRisk(from, finalOut, finalOut + (finalDuration * overrideRatios.first).toLong())
-            val overrideInVoice = MusicalCueSelector.vocalRisk(to, finalCue, finalCue + (finalDuration * overrideRatios.second).toLong())
+            val finalOutRatio = override.outgoingSpeedRatio?.takeIf { it.isFinite() }?.coerceIn(0.75f, 1.35f) ?: overrideRatios.first
+            val finalInRatio = override.incomingSpeedRatio?.takeIf { it.isFinite() }?.coerceIn(0.75f, 1.35f) ?: overrideRatios.second
+            val overrideOutVoice = MusicalCueSelector.vocalRisk(from, finalOut, finalOut + (finalDuration * finalOutRatio).toLong())
+            val overrideInVoice = MusicalCueSelector.vocalRisk(to, finalCue, finalCue + (finalDuration * finalInRatio).toLong())
             val overrideDucking = preferences.avoidVocalClash &&
                 overrideOutVoice != null && overrideInVoice != null && overrideOutVoice >= 0.28f && overrideInVoice >= 0.28f
             val overridden = plan.copy(
@@ -177,8 +179,8 @@ internal object TransitionPlanner {
                 mixOutMs = finalOut,
                 cueInMs = finalCue,
                 durationMs = finalDuration,
-                outgoingTempoRatio = overrideRatios.first,
-                incomingTempoRatio = overrideRatios.second,
+                outgoingTempoRatio = finalOutRatio,
+                incomingTempoRatio = finalInRatio,
                 outgoingGain = LoudnessNormalizer.transitionGain(from, finalOut),
                 incomingGain = LoudnessNormalizer.transitionGain(to, finalCue),
                 vocalDuckingActive = overrideDucking

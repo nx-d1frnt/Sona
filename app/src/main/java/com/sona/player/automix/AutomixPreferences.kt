@@ -24,12 +24,15 @@ data class CustomTransitionCurves(
     val outFilter: List<CurvePoint> = emptyList(),
     val inFilter: List<CurvePoint> = emptyList(),
     val outBass: List<CurvePoint> = emptyList(),
-    val inBass: List<CurvePoint> = emptyList()
+    val inBass: List<CurvePoint> = emptyList(),
+    val outTempo: List<CurvePoint> = emptyList(),
+    val inTempo: List<CurvePoint> = emptyList()
 ) {
     val isEmpty: Boolean
         get() = outVolume.isEmpty() && inVolume.isEmpty() &&
             outFilter.isEmpty() && inFilter.isEmpty() &&
-            outBass.isEmpty() && inBass.isEmpty()
+            outBass.isEmpty() && inBass.isEmpty() &&
+            outTempo.isEmpty() && inTempo.isEmpty()
 
     fun evalOutVolume(t: Float): Float? = evaluate(outVolume, t)
     fun evalInVolume(t: Float): Float? = evaluate(inVolume, t)
@@ -37,6 +40,8 @@ data class CustomTransitionCurves(
     fun evalInFilter(t: Float): Float? = evaluate(inFilter, t)
     fun evalOutBass(t: Float): Float? = evaluate(outBass, t)
     fun evalInBass(t: Float): Float? = evaluate(inBass, t)
+    fun evalOutTempoRatio(t: Float): Float? = evaluate(outTempo, t)?.let { normalizedToRatio(it) }
+    fun evalInTempoRatio(t: Float): Float? = evaluate(inTempo, t)?.let { normalizedToRatio(it) }
 
     fun serialize(): String? {
         if (isEmpty) return null
@@ -51,7 +56,9 @@ data class CustomTransitionCurves(
             enc("of", outFilter),
             enc("if", inFilter),
             enc("ob", outBass),
-            enc("ib", inBass)
+            enc("ib", inBass),
+            enc("ot", outTempo),
+            enc("it", inTempo)
         ).joinToString(";").takeIf { it.isNotEmpty() }
     }
 
@@ -74,6 +81,24 @@ data class CustomTransitionCurves(
             return points.last().value.coerceIn(0f, 1f)
         }
 
+        fun normalizedToRatio(v: Float): Float {
+            val clamped = v.coerceIn(0f, 1f)
+            return if (clamped <= 0.5f) {
+                0.75f + (clamped / 0.5f) * 0.25f
+            } else {
+                1.0f + ((clamped - 0.5f) / 0.5f) * 0.35f
+            }
+        }
+
+        fun ratioToNormalized(ratio: Float): Float {
+            val clamped = ratio.coerceIn(0.75f, 1.35f)
+            return if (clamped <= 1.0f) {
+                ((clamped - 0.75f) / 0.25f) * 0.5f
+            } else {
+                0.5f + ((clamped - 1.0f) / 0.35f) * 0.5f
+            }.coerceIn(0f, 1f)
+        }
+
         fun deserialize(raw: String?): CustomTransitionCurves? {
             if (raw.isNullOrBlank()) return null
             var ov = emptyList<CurvePoint>()
@@ -82,6 +107,8 @@ data class CustomTransitionCurves(
             var inf = emptyList<CurvePoint>()
             var ob = emptyList<CurvePoint>()
             var ib = emptyList<CurvePoint>()
+            var ot = emptyList<CurvePoint>()
+            var itPts = emptyList<CurvePoint>()
             for (segment in raw.split(";")) {
                 val eq = segment.indexOf('=')
                 if (eq <= 0) continue
@@ -100,9 +127,11 @@ data class CustomTransitionCurves(
                     "if" -> inf = pts
                     "ob" -> ob = pts
                     "ib" -> ib = pts
+                    "ot" -> ot = pts
+                    "it" -> itPts = pts
                 }
             }
-            return CustomTransitionCurves(ov, iv, of, inf, ob, ib).takeIf { !it.isEmpty }
+            return CustomTransitionCurves(ov, iv, of, inf, ob, ib, ot, itPts).takeIf { !it.isEmpty }
         }
 
         /** Alternating rhythmic chop/stutter where Deck A & Deck B trade off in-and-out. */
@@ -137,6 +166,27 @@ data class CustomTransitionCurves(
     }
 }
 
+object BpmMatcher {
+    const val MIN_RATIO = 0.75f
+    const val MAX_RATIO = 1.35f
+
+    /** Closest ratio to match [sourceBpm] to [targetBpm] (including half/double-time). */
+    fun matchRatio(sourceBpm: Float, targetBpm: Float): Float? {
+        if (!sourceBpm.isFinite() || !targetBpm.isFinite() || sourceBpm <= 0f || targetBpm <= 0f) return null
+        val candidates = listOf(targetBpm / sourceBpm, (targetBpm * 2f) / sourceBpm, (targetBpm * 0.5f) / sourceBpm)
+        val best = candidates.minByOrNull { kotlin.math.abs(it - 1f) } ?: return null
+        return best.coerceIn(MIN_RATIO, MAX_RATIO)
+    }
+
+    /** Computes (outRatio, inRatio) so both tracks meet at the midpoint BPM. */
+    fun meetInMiddle(bpmA: Float, bpmB: Float): Pair<Float, Float>? {
+        if (!bpmA.isFinite() || !bpmB.isFinite() || bpmA <= 0f || bpmB <= 0f) return null
+        val octaveB = listOf(bpmB, bpmB * 2f, bpmB * 0.5f).minByOrNull { kotlin.math.abs(it - bpmA) } ?: bpmB
+        val mid = (bpmA + octaveB) * 0.5f
+        return (mid / bpmA).coerceIn(MIN_RATIO, MAX_RATIO) to (mid / octaveB).coerceIn(MIN_RATIO, MAX_RATIO)
+    }
+}
+
 data class CustomTransitionOverride(
     val fromSongId: Long,
     val toSongId: Long,
@@ -144,11 +194,15 @@ data class CustomTransitionOverride(
     val durationMs: Long? = null,
     val mixOutMs: Long? = null,
     val cueInMs: Long? = null,
-    val curves: CustomTransitionCurves? = null
+    val curves: CustomTransitionCurves? = null,
+    val outgoingSpeedRatio: Float? = null,
+    val incomingSpeedRatio: Float? = null,
+    val preservePitch: Boolean = true
 ) {
     val isEmpty: Boolean
         get() = tool == null && durationMs == null && mixOutMs == null && cueInMs == null &&
-            (curves == null || curves.isEmpty)
+            (curves == null || curves.isEmpty) &&
+            outgoingSpeedRatio == null && incomingSpeedRatio == null && preservePitch
 }
 
 data class PlaylistPlaybackConfig(

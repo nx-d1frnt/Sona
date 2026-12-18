@@ -312,4 +312,16 @@
     <string name="curve_preset_swap">Свап</string>
     <string name="curve_preset_fade">Фейд</string>
     <string name="curve_clear">Очистить</string>
+    <string name="studio_mode_presets">Пресеты</string>
+    <string name="transition_nodes_hint">Тяните точки • Тап — добавить • Двойной тап — удалить</string>
+    <string name="transition_beat_snap_badge">Бит</string>
+    <string name="studio_mode_tempo">Темп</string>
+    <string name="bpm_match_a_to_b">A → B</string>
+    <string name="bpm_match_b_to_a">B → A</string>
+    <string name="bpm_match_mid">Средний</string>
+    <string name="playback_speed_title">Скорость воспроизведения</string>
+    <string name="transition_mute_track">Заглушить трек</string>
+    <string name="transition_unmute_track">Включить звук трека</string>
+    <string name="tempo_preserve_pitch">Сохранять тональность</string>
+    <string name="bpm_ramp_a_to_b">Плавный A→B</string>
 </resources>

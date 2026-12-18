@@ -126,7 +126,8 @@ fun PlaylistsTabScreen(
     onReorderPlaylistTrack: (Playlist, Int, Int) -> Unit = { _, _, _ -> },
     currentPositionMs: Long = 0L,
     onPreviewTransition: (Song, Song, CustomTransitionOverride, AutomixMode?) -> Unit = { _, _, _, _ -> },
-    onStopTransitionPreview: () -> Unit = {}
+    onStopTransitionPreview: () -> Unit = {},
+    onPreviewMuteChange: (Boolean, Boolean) -> Unit = { _, _ -> }
 ) {
     when (currentView) {
         is PlaylistViewTarget.Root -> {
@@ -270,6 +271,7 @@ fun PlaylistsTabScreen(
                         onPreviewTransition(fromSong, toSong, override, playlist.parsedAutomixMode)
                     },
                     onStopPreview = onStopTransitionPreview,
+                    onPreviewMuteChange = onPreviewMuteChange,
                     onSave = { override -> onSavePlaylistTransition(playlist, override) },
                     onReset = {
                         onSavePlaylistTransition(

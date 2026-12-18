@@ -673,7 +673,8 @@ fun MainScreen(
                         onPreviewTransition = { from, to, override, mode ->
                             viewModel.previewTransition(from, to, override, mode)
                         },
-                        onStopTransitionPreview = { viewModel.stopTransitionPreview() }
+                        onStopTransitionPreview = { viewModel.stopTransitionPreview() },
+                        onPreviewMuteChange = { muteOut, muteIn -> viewModel.setPreviewMute(muteOut, muteIn) }
                     )
                 }
                 MainNavTab.ARTISTS_ALBUMS -> {
@@ -774,6 +775,10 @@ fun MainScreen(
             isShuffle = playerState.isShuffleEnabled,
             shuffleMode = playerState.shuffleMode,
             repeatMode = playerState.repeatMode,
+            playbackSpeed = playerState.playbackSpeed,
+            onPlaybackSpeedChange = { viewModel.setPlaybackSpeed(it) },
+            preservePitch = playerState.preservePitch,
+            onPreservePitchChange = { viewModel.setPreservePitch(it) },
             queue = playerState.currentQueue,
             currentIndex = playerState.currentIndex,
             automixState = playerState.automix,

@@ -18,7 +18,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_user_library.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 6
 
         // Favorites table
         private const val TABLE_FAVORITES = "favorites"
@@ -52,6 +52,9 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_PTR_MIX_OUT_MS = "mix_out_ms"
         private const val COL_PTR_CUE_IN_MS = "cue_in_ms"
         private const val COL_PTR_CURVES_DATA = "curves_data"
+        private const val COL_PTR_OUT_SPEED_RATIO = "out_speed_ratio"
+        private const val COL_PTR_IN_SPEED_RATIO = "in_speed_ratio"
+        private const val COL_PTR_PRESERVE_PITCH = "preserve_pitch"
 
         // Play stats table
         private const val TABLE_PLAY_STATS = "play_stats"
@@ -104,6 +107,9 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 $COL_PTR_MIX_OUT_MS INTEGER DEFAULT NULL,
                 $COL_PTR_CUE_IN_MS INTEGER DEFAULT NULL,
                 $COL_PTR_CURVES_DATA TEXT DEFAULT NULL,
+                $COL_PTR_OUT_SPEED_RATIO REAL DEFAULT NULL,
+                $COL_PTR_IN_SPEED_RATIO REAL DEFAULT NULL,
+                $COL_PTR_PRESERVE_PITCH INTEGER DEFAULT 1,
                 PRIMARY KEY ($COL_PTR_PLAYLIST_ID, $COL_PTR_FROM_SONG_ID, $COL_PTR_TO_SONG_ID),
                 FOREIGN KEY ($COL_PTR_PLAYLIST_ID) REFERENCES $TABLE_PLAYLISTS($COL_PLAYLIST_ID) ON DELETE CASCADE
             );
@@ -160,6 +166,13 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         }
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRANSITIONS ADD COLUMN $COL_PTR_CURVES_DATA TEXT DEFAULT NULL")
+        }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRANSITIONS ADD COLUMN $COL_PTR_OUT_SPEED_RATIO REAL DEFAULT NULL")
+            db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRANSITIONS ADD COLUMN $COL_PTR_IN_SPEED_RATIO REAL DEFAULT NULL")
+        }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRANSITIONS ADD COLUMN $COL_PTR_PRESERVE_PITCH INTEGER DEFAULT 1")
         }
     }
 
@@ -405,7 +418,12 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         db.query(
             TABLE_PLAYLIST_TRANSITIONS,
-            arrayOf(COL_PTR_FROM_SONG_ID, COL_PTR_TO_SONG_ID, COL_PTR_TOOL, COL_PTR_DURATION_MS, COL_PTR_MIX_OUT_MS, COL_PTR_CUE_IN_MS, COL_PTR_CURVES_DATA),
+            arrayOf(
+                COL_PTR_FROM_SONG_ID, COL_PTR_TO_SONG_ID, COL_PTR_TOOL,
+                COL_PTR_DURATION_MS, COL_PTR_MIX_OUT_MS, COL_PTR_CUE_IN_MS,
+                COL_PTR_CURVES_DATA, COL_PTR_OUT_SPEED_RATIO, COL_PTR_IN_SPEED_RATIO,
+                COL_PTR_PRESERVE_PITCH
+            ),
             "$COL_PTR_PLAYLIST_ID = ?",
             arrayOf(playlistId.toString()),
             null,
@@ -419,6 +437,9 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             val outCol = cursor.getColumnIndexOrThrow(COL_PTR_MIX_OUT_MS)
             val cueCol = cursor.getColumnIndexOrThrow(COL_PTR_CUE_IN_MS)
             val curvesCol = cursor.getColumnIndexOrThrow(COL_PTR_CURVES_DATA)
+            val outSpeedCol = cursor.getColumnIndexOrThrow(COL_PTR_OUT_SPEED_RATIO)
+            val inSpeedCol = cursor.getColumnIndexOrThrow(COL_PTR_IN_SPEED_RATIO)
+            val pitchCol = cursor.getColumnIndexOrThrow(COL_PTR_PRESERVE_PITCH)
             while (cursor.moveToNext()) {
                 val fromId = cursor.getLong(fromCol)
                 val toId = cursor.getLong(toCol)
@@ -429,7 +450,10 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 val mixOutMs = if (!cursor.isNull(outCol)) cursor.getLong(outCol) else null
                 val cueInMs = if (!cursor.isNull(cueCol)) cursor.getLong(cueCol) else null
                 val curves = if (!cursor.isNull(curvesCol)) CustomTransitionCurves.deserialize(cursor.getString(curvesCol)) else null
-                val override = CustomTransitionOverride(fromId, toId, tool, durationMs, mixOutMs, cueInMs, curves)
+                val outSpeed = if (!cursor.isNull(outSpeedCol)) cursor.getFloat(outSpeedCol) else null
+                val inSpeed = if (!cursor.isNull(inSpeedCol)) cursor.getFloat(inSpeedCol) else null
+                val preservePitch = if (cursor.isNull(pitchCol)) true else cursor.getInt(pitchCol) != 0
+                val override = CustomTransitionOverride(fromId, toId, tool, durationMs, mixOutMs, cueInMs, curves, outSpeed, inSpeed, preservePitch)
                 if (!override.isEmpty) {
                     result[SavedTransition.key(fromId, toId)] = override
                 }
@@ -453,6 +477,9 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             if (override.cueInMs != null) put(COL_PTR_CUE_IN_MS, override.cueInMs) else putNull(COL_PTR_CUE_IN_MS)
             val serializedCurves = override.curves?.serialize()
             if (serializedCurves != null) put(COL_PTR_CURVES_DATA, serializedCurves) else putNull(COL_PTR_CURVES_DATA)
+            if (override.outgoingSpeedRatio != null) put(COL_PTR_OUT_SPEED_RATIO, override.outgoingSpeedRatio) else putNull(COL_PTR_OUT_SPEED_RATIO)
+            if (override.incomingSpeedRatio != null) put(COL_PTR_IN_SPEED_RATIO, override.incomingSpeedRatio) else putNull(COL_PTR_IN_SPEED_RATIO)
+            put(COL_PTR_PRESERVE_PITCH, if (override.preservePitch) 1 else 0)
         }
         return db.insertWithOnConflict(TABLE_PLAYLIST_TRANSITIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L
     }

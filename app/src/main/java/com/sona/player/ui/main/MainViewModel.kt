@@ -854,6 +854,8 @@ class MainViewModel(
 
     // Transport controls
     fun togglePlayPause() = playerManager.togglePlayPause()
+    fun setPlaybackSpeed(speed: Float) = playerManager.setPlaybackSpeed(speed)
+    fun setPreservePitch(preserve: Boolean) = playerManager.setPreservePitch(preserve)
     fun previewTransition(
         fromSong: Song,
         toSong: Song,
@@ -861,6 +863,7 @@ class MainViewModel(
         playlistMode: AutomixMode? = null
     ) = playerManager.previewTransition(fromSong, toSong, override, playlistMode)
     fun stopTransitionPreview() = playerManager.stopTransitionPreview()
+    fun setPreviewMute(muteOutgoing: Boolean, muteIncoming: Boolean) = playerManager.setPreviewMute(muteOutgoing, muteIncoming)
     fun skipToNext() = playerManager.skipToNext()
     fun skipToPrevious() = playerManager.skipToPrevious()
     fun seekTo(positionMs: Long) = playerManager.seekTo(positionMs)

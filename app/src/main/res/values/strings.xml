@@ -388,4 +388,16 @@
     <string name="curve_preset_swap">Swap</string>
     <string name="curve_preset_fade">Fade</string>
     <string name="curve_clear">Clear</string>
+    <string name="studio_mode_presets">Presets</string>
+    <string name="transition_nodes_hint">Drag nodes • Tap line to add • Double-tap to delete</string>
+    <string name="transition_beat_snap_badge">Beat</string>
+    <string name="studio_mode_tempo">Tempo</string>
+    <string name="bpm_match_a_to_b">Match A→B</string>
+    <string name="bpm_match_b_to_a">Match B→A</string>
+    <string name="bpm_match_mid">Meet Mid</string>
+    <string name="playback_speed_title">Playback Speed</string>
+    <string name="transition_mute_track">Mute track</string>
+    <string name="transition_unmute_track">Unmute track</string>
+    <string name="tempo_preserve_pitch">Preserve pitch (Key Lock)</string>
+    <string name="bpm_ramp_a_to_b">Ramp A→B</string>
 </resources>

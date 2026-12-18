@@ -23,6 +23,8 @@ data class PlayerState(
     val currentQueue: List<Song> = emptyList(),
     val currentIndex: Int = -1,
     val smartQueueUpdatedAtMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val preservePitch: Boolean = true,
     val automix: AutomixTransitionState = AutomixTransitionState()
 )
 
@@ -71,7 +73,13 @@ class MusicPlayerManager(private val context: Context) {
 
     fun stopTransitionPreview() = engine.stopTransitionPreview()
 
+    fun setPreviewMute(muteOutgoing: Boolean, muteIncoming: Boolean) = engine.setPreviewMute(muteOutgoing, muteIncoming)
+
     fun togglePlayPause() = engine.togglePlayPause()
+
+    fun setPlaybackSpeed(speed: Float) = engine.setPlaybackSpeed(speed)
+
+    fun setPreservePitch(preserve: Boolean) = engine.setPreservePitch(preserve)
 
     fun seekTo(positionMs: Long) = engine.seekTo(positionMs)
 

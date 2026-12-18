@@ -393,4 +393,51 @@ class TransitionPlannerTest {
         assertEquals(curves.evalOutFilter(0.5f)!!, restored.evalOutFilter(0.5f)!!, 0.01f)
         assertEquals(curves.evalOutBass(0.5f)!!, restored.evalOutBass(0.5f)!!, 0.01f)
     }
+
+    @Test fun bpmMatcherComputesDirectHalfDoubleAndMidpointRatios() {
+        val direct = BpmMatcher.matchRatio(100f, 120f)!!
+        assertEquals(1.20f, direct, 0.001f)
+
+        val doubleTime = BpmMatcher.matchRatio(140f, 70f)!!
+        assertEquals(1.0f, doubleTime, 0.001f)
+
+        val (midA, midB) = BpmMatcher.meetInMiddle(120f, 130f)!!
+        assertEquals(125f / 120f, midA, 0.001f)
+        assertEquals(125f / 130f, midB, 0.001f)
+    }
+
+    @Test fun customSpeedOverridesApplyInTransitionPlanner() {
+        val outgoing = from().copy(bpm = 120f)
+        val incoming = to(130f)
+        val override = CustomTransitionOverride(
+            fromSongId = outgoing.songId,
+            toSongId = incoming.songId,
+            outgoingSpeedRatio = 1.05f,
+            incomingSpeedRatio = 0.96f
+        )
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.AUTO_DJ, override = override)
+        assertEquals(1.05f, plan.outgoingTempoRatio, 0.001f)
+        assertEquals(0.96f, plan.incomingTempoRatio, 0.001f)
+    }
+
+    @Test fun tempoCurveMappingAndSerializationRoundTrip() {
+        assertEquals(1.0f, CustomTransitionCurves.normalizedToRatio(0.5f), 0.001f)
+        assertEquals(0.75f, CustomTransitionCurves.normalizedToRatio(0.0f), 0.001f)
+        assertEquals(1.35f, CustomTransitionCurves.normalizedToRatio(1.0f), 0.001f)
+        val roundTripRatio = CustomTransitionCurves.normalizedToRatio(
+            CustomTransitionCurves.ratioToNormalized(1.18f)
+        )
+        assertEquals(1.18f, roundTripRatio, 0.001f)
+
+        val curves = CustomTransitionCurves(
+            outTempo = listOf(CurvePoint(0f, 0.5f), CurvePoint(1f, CustomTransitionCurves.ratioToNormalized(1.20f))),
+            inTempo = listOf(CurvePoint(0f, CustomTransitionCurves.ratioToNormalized(0.90f)), CurvePoint(1f, 0.5f))
+        )
+        assertEquals(1.10f, curves.evalOutTempoRatio(0.5f)!!, 0.01f)
+        assertEquals(0.95f, curves.evalInTempoRatio(0.5f)!!, 0.01f)
+
+        val restored = CustomTransitionCurves.deserialize(curves.serialize())!!
+        assertEquals(1.10f, restored.evalOutTempoRatio(0.5f)!!, 0.01f)
+        assertEquals(0.95f, restored.evalInTempoRatio(0.5f)!!, 0.01f)
+    }
 }
