@@ -1,10 +1,17 @@
 package com.sona.player.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.sona.player.automix.AutomixTransitionState
 import com.sona.player.data.model.Song
+import com.sona.player.ui.theme.LocalExpressiveAnimations
+import com.sona.player.ui.theme.SonaMotion
 import com.sona.player.ui.theme.rememberArtworkPalette
 import kotlin.math.abs
 
@@ -65,8 +74,17 @@ fun MiniPlayer(
     onPreviousClick: (() -> Unit)? = null,
     automixState: AutomixTransitionState? = null
 ) {
+    val expressiveAnimations = LocalExpressiveAnimations.current
     AnimatedVisibility(
         visible = song != null,
+        enter = slideInVertically(
+            animationSpec = SonaMotion.defaultSpatial(expressiveAnimations),
+            initialOffsetY = { it }
+        ) + fadeIn(tween(180)),
+        exit = slideOutVertically(
+            animationSpec = SonaMotion.fastSpatial(false),
+            targetOffsetY = { it }
+        ) + fadeOut(tween(140)),
         modifier = modifier
     ) {
         if (song == null) return@AnimatedVisibility
@@ -156,20 +174,35 @@ fun MiniPlayer(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = song.artist,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    AnimatedContent(
+                        targetState = song,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            if (expressiveAnimations) {
+                                (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 4 })
+                                    .togetherWith(fadeOut(tween(130)))
+                            } else {
+                                fadeIn(tween(150)).togetherWith(fadeOut(tween(120)))
+                            }
+                        },
+                        label = "MiniPlayerTrackText",
+                        modifier = Modifier.weight(1f)
+                    ) { targetSongItem ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = targetSongItem.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = targetSongItem.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))

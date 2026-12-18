@@ -1,5 +1,6 @@
 package com.sona.player.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,8 @@ import com.sona.player.automix.SavedTransition
 import com.sona.player.automix.TrackAnalysis
 import com.sona.player.data.model.Playlist
 import com.sona.player.data.model.Song
+import com.sona.player.ui.theme.LocalExpressiveAnimations
+import com.sona.player.ui.theme.SonaMotion
 
 sealed interface PlaylistViewTarget {
     data object Root : PlaylistViewTarget
@@ -129,7 +132,19 @@ fun PlaylistsTabScreen(
     onStopTransitionPreview: () -> Unit = {},
     onPreviewMuteChange: (Boolean, Boolean) -> Unit = { _, _ -> }
 ) {
-    when (currentView) {
+    val expressiveAnimations = LocalExpressiveAnimations.current
+    AnimatedContent(
+        targetState = currentView,
+        contentKey = { it::class },
+        transitionSpec = {
+            SonaMotion.sharedAxisX(
+                forward = targetState !is PlaylistViewTarget.Root,
+                expressive = expressiveAnimations
+            )
+        },
+        label = "PlaylistsTransition"
+    ) { targetView ->
+    when (targetView) {
         is PlaylistViewTarget.Root -> {
             PlaylistsRootView(
                 playlists = playlists,
@@ -153,54 +168,54 @@ fun PlaylistsTabScreen(
         is PlaylistViewTarget.Favorites -> {
             PlaylistDetailView(
                 title = stringResource(R.string.smart_playlist_favorites),
-                subtitle = stringResource(R.string.smart_playlist_favorites_subtitle, currentView.songs.size),
+                subtitle = stringResource(R.string.smart_playlist_favorites_subtitle, targetView.songs.size),
                 icon = Icons.Rounded.Favorite,
                 iconColor = MaterialTheme.colorScheme.tertiary,
-                songs = currentView.songs,
+                songs = targetView.songs,
                 currentPlayingSongId = currentPlayingSongId,
                 isPlaying = isPlaying,
                 onBack = onBackToRoot,
-                onPlayAll = { onPlayAll(currentView.songs) },
-                onShuffleAll = { onShuffleAll(currentView.songs) },
-                onPlaySong = { song -> onPlaySong(song, currentView.songs) },
+                onPlayAll = { onPlayAll(targetView.songs) },
+                onShuffleAll = { onShuffleAll(targetView.songs) },
+                onPlaySong = { song -> onPlaySong(song, targetView.songs) },
                 onTrackOptionsClick = onTrackOptionsClick
             )
         }
         is PlaylistViewTarget.RecentlyAdded -> {
             PlaylistDetailView(
                 title = stringResource(R.string.smart_playlist_recently_added),
-                subtitle = stringResource(R.string.smart_playlist_recently_added_subtitle, currentView.songs.size),
+                subtitle = stringResource(R.string.smart_playlist_recently_added_subtitle, targetView.songs.size),
                 icon = Icons.Rounded.Update,
                 iconColor = MaterialTheme.colorScheme.primary,
-                songs = currentView.songs,
+                songs = targetView.songs,
                 currentPlayingSongId = currentPlayingSongId,
                 isPlaying = isPlaying,
                 onBack = onBackToRoot,
-                onPlayAll = { onPlayAll(currentView.songs) },
-                onShuffleAll = { onShuffleAll(currentView.songs) },
-                onPlaySong = { song -> onPlaySong(song, currentView.songs) },
+                onPlayAll = { onPlayAll(targetView.songs) },
+                onShuffleAll = { onShuffleAll(targetView.songs) },
+                onPlaySong = { song -> onPlaySong(song, targetView.songs) },
                 onTrackOptionsClick = onTrackOptionsClick
             )
         }
         is PlaylistViewTarget.MostPlayed -> {
             PlaylistDetailView(
                 title = stringResource(R.string.smart_playlist_most_played),
-                subtitle = stringResource(R.string.smart_playlist_most_played_subtitle, currentView.songs.size),
+                subtitle = stringResource(R.string.smart_playlist_most_played_subtitle, targetView.songs.size),
                 icon = Icons.Rounded.LocalFireDepartment,
                 iconColor = MaterialTheme.colorScheme.secondary,
-                songs = currentView.songs,
+                songs = targetView.songs,
                 currentPlayingSongId = currentPlayingSongId,
                 isPlaying = isPlaying,
                 onBack = onBackToRoot,
-                onPlayAll = { onPlayAll(currentView.songs) },
-                onShuffleAll = { onShuffleAll(currentView.songs) },
-                onPlaySong = { song -> onPlaySong(song, currentView.songs) },
+                onPlayAll = { onPlayAll(targetView.songs) },
+                onShuffleAll = { onShuffleAll(targetView.songs) },
+                onPlaySong = { song -> onPlaySong(song, targetView.songs) },
                 onTrackOptionsClick = onTrackOptionsClick
             )
         }
         is PlaylistViewTarget.Custom -> {
-            val playlist = currentView.playlist
-            val songs = currentView.songs
+            val playlist = targetView.playlist
+            val songs = targetView.songs
             var showAutomixRulesDialog by remember(playlist.id) { mutableStateOf(false) }
             var isEditingTransitions by remember(playlist.id) { mutableStateOf(false) }
             var editingPair by remember(playlist.id) { mutableStateOf<Pair<Song, Song>?>(null) }
@@ -208,8 +223,8 @@ fun PlaylistsTabScreen(
             val ruleParts = buildList {
                 playlist.parsedAutomixMode?.let { add(it.shortLabel) }
                 playlist.transitionDurationSec?.let { add("${it}s") }
-                if (currentView.customTransitions.isNotEmpty()) {
-                    add(stringResource(R.string.playlist_custom_transitions_count, currentView.customTransitions.size))
+                if (targetView.customTransitions.isNotEmpty()) {
+                    add(stringResource(R.string.playlist_custom_transitions_count, targetView.customTransitions.size))
                 }
             }
 
@@ -233,7 +248,7 @@ fun PlaylistsTabScreen(
                     { song -> remover(playlist, song) }
                 },
                 rulesSummary = ruleParts.joinToString(" • ").takeIf { it.isNotEmpty() },
-                customTransitions = currentView.customTransitions,
+                customTransitions = targetView.customTransitions,
                 isEditingTransitions = isEditingTransitions,
                 onOpenAutomixRules = { showAutomixRulesDialog = true },
                 onToggleEditTransitions = if (!playlist.isSmart && songs.size >= 2) {
@@ -263,7 +278,7 @@ fun PlaylistsTabScreen(
                     toSong = toSong,
                     fromAnalysis = analysisProvider(fromSong.id),
                     toAnalysis = analysisProvider(toSong.id),
-                    existingOverride = currentView.customTransitions[key],
+                    existingOverride = targetView.customTransitions[key],
                     isPreviewPlaying = isPreviewingPair,
                     previewPositionMs = currentPositionMs,
                     previewSongId = currentPlayingSongId,
@@ -284,7 +299,7 @@ fun PlaylistsTabScreen(
             }
         }
         is PlaylistViewTarget.AutomixSet -> {
-            val vibe = currentView.vibe
+            val vibe = targetView.vibe
             val (icon, iconColor) = when (vibe) {
                 AutomixVibe.HIGH_ENERGY -> Icons.Rounded.ElectricBolt to MaterialTheme.colorScheme.tertiary
                 AutomixVibe.CHILL -> Icons.Rounded.Spa to MaterialTheme.colorScheme.secondary
@@ -298,19 +313,20 @@ fun PlaylistsTabScreen(
                 subtitle = stringResource(vibe.subtitleRes),
                 icon = icon,
                 iconColor = iconColor,
-                songs = currentView.songs,
+                songs = targetView.songs,
                 currentPlayingSongId = currentPlayingSongId,
                 isPlaying = isPlaying,
                 onBack = onBackToRoot,
-                onPlayAll = { onPlayAutomixSet(vibe, currentView.songs) },
-                onShuffleAll = { onPlayAutomixSet(vibe, currentView.songs) },
-                onPlaySong = { song -> onPlaySong(song, currentView.songs) },
+                onPlayAll = { onPlayAutomixSet(vibe, targetView.songs) },
+                onShuffleAll = { onPlayAutomixSet(vibe, targetView.songs) },
+                onPlaySong = { song -> onPlaySong(song, targetView.songs) },
                 onTrackOptionsClick = onTrackOptionsClick,
                 isSmart = true,
-                onSaveAsPlaylist = { onSaveAutomixSetAsPlaylist(vibe, currentView.songs) },
+                onSaveAsPlaylist = { onSaveAutomixSetAsPlaylist(vibe, targetView.songs) },
                 onRefreshMix = { onRefreshAutomixSet(vibe) }
             )
         }
+    }
     }
 }
 

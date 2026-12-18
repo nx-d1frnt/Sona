@@ -2,7 +2,9 @@ package com.sona.player.ui.main
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -101,6 +103,8 @@ import com.sona.player.ui.components.PlaylistsTabScreen
 import com.sona.player.ui.components.TrackDetailsDialog
 import com.sona.player.ui.components.TrackOptionsMenuSheet
 import com.sona.player.ui.settings.SettingsScreen
+import com.sona.player.ui.theme.LocalExpressiveAnimations
+import com.sona.player.ui.theme.SonaMotion
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,6 +156,7 @@ fun MainScreen(
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val expressiveAnimations = LocalExpressiveAnimations.current
 
     val notificationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -340,7 +345,14 @@ fun MainScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-            if (settingsOpen) {
+            AnimatedContent(
+                targetState = settingsOpen,
+                transitionSpec = {
+                    SonaMotion.sharedAxisX(forward = targetState, expressive = expressiveAnimations)
+                },
+                label = "SettingsOverlayTransition"
+            ) { isSettingsOpen ->
+            if (isSettingsOpen) {
                 SettingsScreen(
                     settings = settings,
                     allSongs = rawSongs,
@@ -372,7 +384,12 @@ fun MainScreen(
                     notificationPermissionLauncher = notificationPermission
                 )
             } else {
-                when (selectedTab) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = { SonaMotion.fadeThrough(expressiveAnimations) },
+                    label = "MainTabTransition"
+                ) { tab ->
+                when (tab) {
                 MainNavTab.HOME -> {
                     when (uiState) {
                         is LibraryUiState.PermissionRequired,
@@ -633,7 +650,8 @@ fun MainScreen(
                                                     isSelected = playerState.currentSong?.id == song.id,
                                                     isPlaying = playerState.isPlaying && playerState.currentSong?.id == song.id,
                                                     onClick = { viewModel.playSong(song) },
-                                                    onOptionsClick = { viewModel.openTrackOptions(song) }
+                                                    onOptionsClick = { viewModel.openTrackOptions(song) },
+                                                    modifier = Modifier.animateItem()
                                                 )
                                             }
                                         }
@@ -716,6 +734,8 @@ fun MainScreen(
                         onTrackOptionsClick = { viewModel.openTrackOptions(it) }
                     )
                 }
+                }
+            }
             }
             }
             if (useNavRail && !settingsOpen) {
@@ -823,8 +843,14 @@ fun MainScreen(
     // Full Screen Now Playing Overlay
     AnimatedVisibility(
         visible = isNowPlayingExpanded,
-        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        enter = slideInVertically(
+            animationSpec = SonaMotion.defaultSpatial(expressive = false),
+            initialOffsetY = { it }
+        ) + fadeIn(tween(200)),
+        exit = slideOutVertically(
+            animationSpec = SonaMotion.fastSpatial(false),
+            targetOffsetY = { it }
+        ) + fadeOut(tween(160))
     ) {
         val currentSong = playerState.currentSong
         NowPlayingScreen(
@@ -900,11 +926,12 @@ fun SongListItem(
     isSelected: Boolean,
     isPlaying: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     onOptionsClick: (() -> Unit)? = null
 ) {
     Surface(
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {

@@ -2,8 +2,10 @@ package com.sona.player.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,6 +79,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,6 +121,8 @@ import com.sona.player.automix.ShuffleMode
 import com.sona.player.data.model.Song
 import com.sona.player.lyrics.model.TrackLyrics
 import com.sona.player.lyrics.network.LrclibResponse
+import com.sona.player.ui.theme.LocalExpressiveAnimations
+import com.sona.player.ui.theme.SonaMotion
 import com.sona.player.ui.theme.rememberArtworkPalette
 import kotlin.math.roundToInt
 
@@ -267,6 +273,7 @@ fun NowPlayingScreen(
     )
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    val expressiveAnimations = LocalExpressiveAnimations.current
     val isLandscapeExpanded = configuration.screenWidthDp >= 560 && configuration.screenWidthDp > configuration.screenHeightDp
 
     Box(
@@ -347,7 +354,48 @@ fun NowPlayingScreen(
                             )
                         }
                 ) {
-                    if (isLyricsOpen) {
+                    if (!isLyricsOpen && !showDiagnostics && isLandscapeExpanded) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = palette.primaryContainer,
+                                    shadowElevation = 12.dp,
+                                    modifier = Modifier
+                                        .fillMaxHeight(0.88f)
+                                        .aspectRatio(1f)
+                                ) {
+                                    if (song.albumArtUri != null) {
+                                        AsyncImage(
+                                            model = song.albumArtUri,
+                                            contentDescription = song.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MusicNote,
+                                                contentDescription = null,
+                                                tint = palette.onPrimaryContainer,
+                                                modifier = Modifier.size(64.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isLyricsOpen,
+                        enter = fadeIn(tween(220)) + if (expressiveAnimations) {
+                            slideInVertically(SonaMotion.defaultSpatial(true)) { it / 12 }
+                        } else {
+                            androidx.compose.animation.EnterTransition.None
+                        },
+                        exit = fadeOut(tween(150))
+                    ) {
                         LyricsView(
                             lyrics = lyrics,
                             isLoading = isLyricsLoading,
@@ -359,7 +407,8 @@ fun NowPlayingScreen(
                             onOpenManualSearch = { showManualSearchDialog = true },
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else if (showDiagnostics) {
+                    }
+                    if (!isLyricsOpen && showDiagnostics) {
                         androidx.compose.runtime.key(song.id) {
                             PlayerTrackDiagnostics(
                                 song = song,
@@ -376,38 +425,6 @@ fun NowPlayingScreen(
                                 repeatMode = repeatMode,
                                 modifier = Modifier.fillMaxSize()
                             )
-                        }
-                    } else if (isLandscapeExpanded) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = palette.primaryContainer,
-                                shadowElevation = 12.dp,
-                                modifier = Modifier
-                                    .fillMaxHeight(0.88f)
-                                    .aspectRatio(1f)
-                            ) {
-                                if (song.albumArtUri != null) {
-                                    AsyncImage(
-                                        model = song.albumArtUri,
-                                        contentDescription = song.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MusicNote,
-                                            contentDescription = null,
-                                            tint = palette.onPrimaryContainer,
-                                            modifier = Modifier.size(64.dp)
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -620,11 +637,13 @@ private fun NowPlayingBackdrop(
     lyricsBlurRadius: androidx.compose.ui.unit.Dp,
     lyricsScrimAlpha: Float
 ) {
+    val expressiveAnimations = LocalExpressiveAnimations.current
+    val crossfadeDuration = if (expressiveAnimations) 900 else 250
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Четкая полноэкранная обложка с плавным растворением (Crossfade) в пике Automix-перехода
         Crossfade(
             targetState = albumArtUri,
-            animationSpec = tween(durationMillis = 900),
+            animationSpec = tween(durationMillis = crossfadeDuration),
             label = "FullScreenCoverCrossfade"
         ) { targetArtUri ->
             if (targetArtUri != null) {
@@ -657,7 +676,7 @@ private fun NowPlayingBackdrop(
         // 2. Прогрессивный блюр обложки: размытая полноэкранная копия с альфа-маской (BlendMode.DstIn)
         Crossfade(
             targetState = albumArtUri,
-            animationSpec = tween(durationMillis = 900),
+            animationSpec = tween(durationMillis = crossfadeDuration),
             label = "ProgressiveBlurCrossfade"
         ) { targetArtUri ->
             if (targetArtUri != null) {
@@ -791,36 +810,67 @@ private fun NowPlayingTrackInfoRow(
     onToggleFavorite: () -> Unit,
     onArtistAlbumClick: (() -> Unit)? = null
 ) {
+    val expressiveAnimations = LocalExpressiveAnimations.current
+    val favScale = remember { Animatable(1f) }
+    var favInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(isFavorite) {
+        if (!favInitialized) {
+            favInitialized = true
+            return@LaunchedEffect
+        }
+        if (expressiveAnimations && isFavorite) {
+            favScale.snapTo(1.24f)
+            favScale.animateTo(1f, animationSpec = SonaMotion.fastSpatial(true))
+        } else {
+            favScale.snapTo(1f)
+        }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        AnimatedContent(
+            targetState = song,
+            contentKey = { it.id },
+            transitionSpec = {
+                if (expressiveAnimations) {
+                    (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 5 })
+                        .togetherWith(fadeOut(tween(140)))
+                } else {
+                    fadeIn(tween(150)).togetherWith(fadeOut(tween(120)))
+                }
+            },
+            label = "NowPlayingTrackMeta",
+            modifier = Modifier.weight(1f)
+        ) { targetSong ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = targetSong.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-            Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(2.dp))
 
-            Text(
-                text = "${song.artist} • ${song.album}",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.70f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = if (onArtistAlbumClick != null) {
-                    Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onArtistAlbumClick)
-                        .padding(vertical = 2.dp)
-                } else Modifier
-            )
+                Text(
+                    text = "${targetSong.artist} • ${targetSong.album}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White.copy(alpha = 0.70f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (onArtistAlbumClick != null) {
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onArtistAlbumClick)
+                            .padding(vertical = 2.dp)
+                    } else Modifier
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -860,7 +910,12 @@ private fun NowPlayingTrackInfoRow(
                 Icon(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.action_favorite),
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            scaleX = favScale.value
+                            scaleY = favScale.value
+                        }
                 )
             }
         }

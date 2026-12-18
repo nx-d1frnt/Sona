@@ -235,6 +235,7 @@ fun AutomixQueueSheet(
                         },
                         contentType = { slot -> slot % 2 }
                     ) { slot ->
+                        Box(modifier = Modifier.animateItem()) {
                         val index = slot / 2
                         val track = queue[index]
                         if (slot % 2 == 0) {
@@ -313,6 +314,7 @@ fun AutomixQueueSheet(
                                 )
                         } else {
                             Spacer(modifier = Modifier.height(6.dp))
+                        }
                         }
                     }
                 }

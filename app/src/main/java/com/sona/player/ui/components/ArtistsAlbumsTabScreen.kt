@@ -1,5 +1,6 @@
 package com.sona.player.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,8 @@ import com.sona.player.R
 import com.sona.player.data.model.Album
 import com.sona.player.data.model.Artist
 import com.sona.player.data.model.Song
+import com.sona.player.ui.theme.LocalExpressiveAnimations
+import com.sona.player.ui.theme.SonaMotion
 
 sealed interface ArtistAlbumViewTarget {
     data object Root : ArtistAlbumViewTarget
@@ -77,66 +80,79 @@ fun ArtistsAlbumsTabScreen(
     onShuffleAll: (List<Song>) -> Unit,
     onTrackOptionsClick: (Song) -> Unit
 ) {
-    when (currentView) {
-        is ArtistAlbumViewTarget.Root -> {
-            var selectedIndex by remember { mutableIntStateOf(0) }
-            val options = listOf(stringResource(R.string.tab_albums), stringResource(R.string.tab_artists))
+    val expressiveAnimations = LocalExpressiveAnimations.current
+    AnimatedContent(
+        targetState = currentView,
+        contentKey = { it::class },
+        transitionSpec = {
+            SonaMotion.sharedAxisX(
+                forward = targetState !is ArtistAlbumViewTarget.Root,
+                expressive = expressiveAnimations
+            )
+        },
+        label = "ArtistsAlbumsTransition"
+    ) { targetView ->
+        when (targetView) {
+            is ArtistAlbumViewTarget.Root -> {
+                var selectedIndex by remember { mutableIntStateOf(0) }
+                val options = listOf(stringResource(R.string.tab_albums), stringResource(R.string.tab_artists))
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    options.forEachIndexed { index, label ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                            onClick = { selectedIndex = index },
-                            selected = index == selectedIndex
-                        ) {
-                            Text(label)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        options.forEachIndexed { index, label ->
+                            SegmentedButton(
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                                onClick = { selectedIndex = index },
+                                selected = index == selectedIndex
+                            ) {
+                                Text(label)
+                            }
                         }
                     }
-                }
 
-                if (selectedIndex == 0) {
-                    AlbumsGridView(
-                        albums = albums,
-                        onAlbumClick = onSelectAlbum
-                    )
-                } else {
-                    ArtistsListView(
-                        artists = artists,
-                        onArtistClick = onSelectArtist
-                    )
+                    if (selectedIndex == 0) {
+                        AlbumsGridView(
+                            albums = albums,
+                            onAlbumClick = onSelectAlbum
+                        )
+                    } else {
+                        ArtistsListView(
+                            artists = artists,
+                            onArtistClick = onSelectArtist
+                        )
+                    }
                 }
             }
-        }
-        is ArtistAlbumViewTarget.AlbumDetail -> {
-            AlbumDetailView(
-                album = currentView.album,
-                songs = currentView.songs,
-                currentPlayingSongId = currentPlayingSongId,
-                isPlaying = isPlaying,
-                onBack = onBackToRoot,
-                onPlayAll = { onPlayAll(currentView.songs) },
-                onShuffleAll = { onShuffleAll(currentView.songs) },
-                onPlaySong = { song -> onPlaySong(song, currentView.songs) },
-                onTrackOptionsClick = onTrackOptionsClick
-            )
-        }
-        is ArtistAlbumViewTarget.ArtistDetail -> {
-            ArtistDetailView(
-                artist = currentView.artist,
-                songs = currentView.songs,
-                currentPlayingSongId = currentPlayingSongId,
-                isPlaying = isPlaying,
-                onBack = onBackToRoot,
-                onPlayAll = { onPlayAll(currentView.songs) },
-                onShuffleAll = { onShuffleAll(currentView.songs) },
-                onPlaySong = { song -> onPlaySong(song, currentView.songs) },
-                onTrackOptionsClick = onTrackOptionsClick
-            )
+            is ArtistAlbumViewTarget.AlbumDetail -> {
+                AlbumDetailView(
+                    album = targetView.album,
+                    songs = targetView.songs,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
+                    onBack = onBackToRoot,
+                    onPlayAll = { onPlayAll(targetView.songs) },
+                    onShuffleAll = { onShuffleAll(targetView.songs) },
+                    onPlaySong = { song -> onPlaySong(song, targetView.songs) },
+                    onTrackOptionsClick = onTrackOptionsClick
+                )
+            }
+            is ArtistAlbumViewTarget.ArtistDetail -> {
+                ArtistDetailView(
+                    artist = targetView.artist,
+                    songs = targetView.songs,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
+                    onBack = onBackToRoot,
+                    onPlayAll = { onPlayAll(targetView.songs) },
+                    onShuffleAll = { onShuffleAll(targetView.songs) },
+                    onPlaySong = { song -> onPlaySong(song, targetView.songs) },
+                    onTrackOptionsClick = onTrackOptionsClick
+                )
+            }
         }
     }
 }

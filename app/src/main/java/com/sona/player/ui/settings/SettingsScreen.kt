@@ -4,11 +4,6 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +39,7 @@ import com.sona.player.analysis.LibraryAnalysisState
 import com.sona.player.data.model.Song
 import com.sona.player.data.repository.ThemeMode
 import com.sona.player.data.repository.UserSettings
+import com.sona.player.ui.theme.SonaMotion
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,21 +142,10 @@ fun SettingsScreen(
             AnimatedContent(
                 targetState = destination,
                 transitionSpec = {
-                    if (isExpressiveMotion) {
-                        if (targetState != SettingsDestination.HUB && initialState == SettingsDestination.HUB) {
-                            // Forward navigation: Slide in from right
-                            (slideInHorizontally { width -> width } + fadeIn()).togetherWith(
-                                slideOutHorizontally { width -> -width / 3 } + fadeOut()
-                            )
-                        } else {
-                            // Back navigation: Slide in from left
-                            (slideInHorizontally { width -> -width / 3 } + fadeIn()).togetherWith(
-                                slideOutHorizontally { width -> width } + fadeOut()
-                            )
-                        }
-                    } else {
-                        fadeIn().togetherWith(fadeOut())
-                    }
+                    SonaMotion.sharedAxisX(
+                        forward = targetState != SettingsDestination.HUB && initialState == SettingsDestination.HUB,
+                        expressive = isExpressiveMotion
+                    )
                 },
                 label = "settings_destination_transition"
             ) { target ->
