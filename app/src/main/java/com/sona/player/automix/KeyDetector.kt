@@ -59,20 +59,46 @@ internal object KeyDetector {
 
     private val hann = DoubleArray(FFT_SIZE) { 0.5 - 0.5 * cos(2 * PI * it / (FFT_SIZE - 1)) }
 
+    private class PeakFrame(val midis: DoubleArray, val weights: DoubleArray, val windowWeight: Double)
+
+    /** Multi-window key accumulator that computes one global tuning offset across all windows. */
+    class Session {
+        private val frames = ArrayList<PeakFrame>()
+
+        fun addWindow(window: AudioWindow, weight: Double = 1.0) {
+            extractPeakFrames(window, weight, frames)
+        }
+
+        fun estimate(): MusicalKey? {
+            if (frames.isEmpty()) return null
+            val chroma = DoubleArray(12)
+            val used = accumulateWithGlobalTuning(frames, chroma)
+            return estimate(chroma, used)
+        }
+    }
+
     /** Adds this window's chroma to [chroma] (size 12). Returns the number of frames used. */
     fun accumulate(window: AudioWindow, chroma: DoubleArray): Int {
         require(chroma.size == 12)
+        val frames = ArrayList<PeakFrame>()
+        extractPeakFrames(window, 1.0, frames)
+        if (frames.isEmpty()) return 0
+        return accumulateWithGlobalTuning(frames, chroma)
+    }
+
+    private fun extractPeakFrames(window: AudioWindow, windowWeight: Double, outFrames: MutableList<PeakFrame>) {
         val samples = window.samples
-        if (samples.size < FFT_SIZE) return 0
+        if (samples.size < FFT_SIZE) return
         val binHz = window.sampleRate.toDouble() / FFT_SIZE
         val firstBin = (MIN_HZ / binHz).toInt().coerceAtLeast(2)
         val lastBin = (MAX_HZ / binHz).toInt().coerceAtMost(FFT_SIZE / 2 - 2)
+        val maxPeaks = lastBin - firstBin + 1
+        if (maxPeaks <= 0) return
         val real = DoubleArray(FFT_SIZE)
         val imaginary = DoubleArray(FFT_SIZE)
         val magnitudes = DoubleArray(lastBin + 2)
-        val frame = DoubleArray(12)
-        val framesMidi = ArrayList<DoubleArray>()
-        val framesWeight = ArrayList<DoubleArray>()
+        val midiScratch = DoubleArray(maxPeaks)
+        val weightScratch = DoubleArray(maxPeaks)
         var offset = 0
         while (offset + FFT_SIZE <= samples.size) {
             var energy = 0.0
@@ -88,54 +114,57 @@ internal object KeyDetector {
             for (bin in (firstBin - 1)..(lastBin + 1)) {
                 magnitudes[bin] = ln(1.0 + sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin]))
             }
-            val midiList = DoubleArray(lastBin - firstBin + 1)
-            val weightList = DoubleArray(lastBin - firstBin + 1)
             var count = 0
             for (bin in firstBin..lastBin) {
                 val mag = magnitudes[bin]
                 if (mag <= 1e-6) continue
                 val prev = magnitudes[bin - 1]
                 val next = magnitudes[bin + 1]
-                // Only retain spectral peaks (local maxima) to reject broadband noise and side lobes
-                if (mag < prev || mag < next) continue
+                // Only retain strict spectral peaks (local maxima) to reject broadband noise and plateaus
+                if (mag <= prev || mag <= next) continue
                 // Parabolic peak interpolation refines sub-bin frequency and enables tuning estimation
                 val denom = prev - 2.0 * mag + next
                 val delta = if (abs(denom) > 1e-9) (0.5 * (prev - next) / denom).coerceIn(-0.5, 0.5) else 0.0
                 val freq = (bin + delta) * binHz
-                midiList[count] = 69.0 + 12.0 * ln(freq / 440.0) / ln(2.0)
-                weightList[count] = if (freq < BASS_CEILING_HZ) mag * 1.35 else mag
+                midiScratch[count] = 69.0 + 12.0 * ln(freq / 440.0) / ln(2.0)
+                weightScratch[count] = if (freq < BASS_CEILING_HZ) mag * 1.35 else mag
                 count++
             }
             if (count > 0) {
-                framesMidi.add(if (count == midiList.size) midiList else midiList.copyOf(count))
-                framesWeight.add(if (count == weightList.size) weightList else weightList.copyOf(count))
+                outFrames.add(PeakFrame(midiScratch.copyOf(count), weightScratch.copyOf(count), windowWeight))
             }
         }
-        if (framesMidi.isEmpty()) return 0
+    }
 
-        // Estimate global tuning offset in [-0.5 .. +0.5] semitones via circular mean of fractional MIDI pitch
+    private fun accumulateWithGlobalTuning(frames: List<PeakFrame>, chroma: DoubleArray): Int {
+        // Estimate global tuning offset in [-0.45 .. +0.45] semitones via circular mean of fractional MIDI pitch
         var sinSum = 0.0
         var cosSum = 0.0
-        for (f in framesMidi.indices) {
-            val midis = framesMidi[f]
-            val weights = framesWeight[f]
+        for (f in frames.indices) {
+            val frame = frames[f]
+            val midis = frame.midis
+            val weights = frame.weights
+            val wScale = frame.windowWeight
             for (k in midis.indices) {
                 val m = midis[k]
                 val frac = m - m.roundToInt() // [-0.5 .. +0.5]
                 val angle = 2.0 * PI * frac
-                sinSum += weights[k] * kotlin.math.sin(angle)
-                cosSum += weights[k] * cos(angle)
+                val w = weights[k] * wScale
+                sinSum += w * kotlin.math.sin(angle)
+                cosSum += w * cos(angle)
             }
         }
         val tuningOffset = if (sinSum * sinSum + cosSum * cosSum > 1e-9) {
-            ( kotlin.math.atan2(sinSum, cosSum) / (2.0 * PI) ).coerceIn(-0.45, 0.45)
+            (kotlin.math.atan2(sinSum, cosSum) / (2.0 * PI)).coerceIn(-0.45, 0.45)
         } else 0.0
 
+        val frameChroma = DoubleArray(12)
         var used = 0
-        for (f in framesMidi.indices) {
-            val midis = framesMidi[f]
-            val weights = framesWeight[f]
-            frame.fill(0.0)
+        for (f in frames.indices) {
+            val frame = frames[f]
+            val midis = frame.midis
+            val weights = frame.weights
+            frameChroma.fill(0.0)
             for (k in midis.indices) {
                 val corrected = midis[k] - tuningOffset
                 // Soft bilinear interpolation across adjacent pitch classes prevents boundary jitter
@@ -143,13 +172,14 @@ internal object KeyDetector {
                 val frac = corrected - lower
                 val pc0 = ((lower.toInt() % 12) + 12) % 12
                 val pc1 = (pc0 + 1) % 12
-                frame[pc0] += weights[k] * (1.0 - frac)
-                frame[pc1] += weights[k] * frac
+                frameChroma[pc0] += weights[k] * (1.0 - frac)
+                frameChroma[pc1] += weights[k] * frac
             }
             // Per-frame normalisation so loud passages don't dominate the profile.
-            val total = frame.sum()
+            val total = frameChroma.sum()
             if (total <= 1e-9) continue
-            for (pc in 0 until 12) chroma[pc] += frame[pc] / total
+            val w = frame.windowWeight / total
+            for (pc in 0 until 12) chroma[pc] += frameChroma[pc] * w
             used++
         }
         return used

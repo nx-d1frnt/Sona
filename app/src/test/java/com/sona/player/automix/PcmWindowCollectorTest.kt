@@ -62,4 +62,20 @@ class PcmWindowCollectorTest {
         collector.append(pcm(ShortArray(800)), 500_000, 16_000, 1, false)
     }
 
+    @Test fun rawSamplePeakCapturesTrueStereoPeakWhenChannelsCancelInMono() {
+        val stereo = ShortArray(3200) { if (it % 2 == 0) 24000 else -24000 }
+        val collector = PcmWindowCollector(0, 100)
+        collector.append(pcm(stereo), 0, 16_000, 2, false)
+        val window = collector.window()
+        assertTrue(window.samples.all { it == 0f })
+        assertEquals(24000 / 32768f, window.rawSamplePeak ?: 0f, 0.0001f)
+    }
+
+    @Test fun moderateVbrGapUpTo150MsIsTolerated() {
+        val collector = PcmWindowCollector(0, 300)
+        collector.append(pcm(ShortArray(800) { 16000 }), 0, 16_000, 1, false)
+        collector.append(pcm(ShortArray(800) { 16000 }), 150_000, 16_000, 1, false)
+        assertTrue(collector.window().samples.size >= 2400)
+    }
+
 }

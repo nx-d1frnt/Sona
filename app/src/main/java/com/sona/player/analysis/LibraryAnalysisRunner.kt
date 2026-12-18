@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class LibraryAnalysisRunner(
     private val context: Context,
     private val force: Boolean,
-    private val onProgress: (state: LibraryAnalysisState) -> Unit,
+    private val onUpdateState: ((LibraryAnalysisState) -> LibraryAnalysisState) -> Unit,
     private val onPublishNotification: (() -> Unit)? = null,
     private val onAcquireWakeLock: (() -> Unit)? = null,
     private val onReleaseWakeLock: (() -> Unit)? = null
@@ -28,14 +28,14 @@ class LibraryAnalysisRunner(
         val pendingSongs = if (force) songs else songs.filter { engine.needsLibraryAnalysis(it.id) }
         val etaEstimator = AnalysisEtaEstimator(totalPending = pendingSongs.size)
 
-        onProgress(
+        onUpdateState {
             LibraryAnalysisState(
                 running = true,
                 total = totalCount,
                 completed = initialCached,
                 cached = initialCached
             )
-        )
+        }
         onPublishNotification?.invoke()
 
         if (pendingSongs.isEmpty()) {
@@ -59,46 +59,41 @@ class LibraryAnalysisRunner(
                     for (song in channel) {
                         ensureActive()
                         while (engine.playerState.value.isPlaying || engine.playerState.value.automix.isTransitioning) {
-                            onReleaseWakeLock?.invoke()
                             etaEstimator.pause()
-                            onProgress(
-                                LibraryAnalysisService.state.value.copy(
-                                    waitingForPlayback = true
-                                )
-                            )
+                            onUpdateState { it.copy(waitingForPlayback = true) }
                             onPublishNotification?.invoke()
                             delay(1000)
                         }
                         etaEstimator.resume()
-                        onProgress(
-                            LibraryAnalysisService.state.value.copy(
-                                waitingForPlayback = false,
-                                title = song.title
-                            )
-                        )
-                        onAcquireWakeLock?.invoke()
+                        onUpdateState { it.copy(waitingForPlayback = false, title = song.title) }
                         onPublishNotification?.invoke()
 
                         try {
+                            onAcquireWakeLock?.invoke()
                             engine.analyzeLibrarySong(song, force)
+                            if (engine.getCachedAnalysis(song.id)?.analysisFailed == true) {
+                                failedCount.incrementAndGet()
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
                             failedCount.incrementAndGet()
+                        } finally {
+                            onReleaseWakeLock?.invoke()
                         }
 
                         val currentCompleted = completedCount.incrementAndGet()
                         val newlyCompleted = currentCompleted - initialCached
                         val currentEta = etaEstimator.updateProgress(newlyCompleted)
 
-                        onProgress(
-                            LibraryAnalysisService.state.value.copy(
+                        onUpdateState {
+                            it.copy(
                                 completed = currentCompleted,
                                 cached = cachedCount.get(),
                                 failed = failedCount.get(),
                                 etaMillis = currentEta
                             )
-                        )
+                        }
                         onPublishNotification?.invoke()
                     }
                 }

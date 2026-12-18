@@ -32,7 +32,8 @@ internal object LoudnessAnalyzer {
         val relativeGate = lufs(absolute.average()) - 10.0
         val gated = absolute.filter { lufs(it) >= relativeGate }
         val value = lufs(gated.average())
-        return if (value.isFinite()) LoudnessSection(window.startMs, window.endMs, value.toFloat(), peak) else null
+        val finalPeak = max(peak, window.rawSamplePeak ?: 0f)
+        return if (value.isFinite()) LoudnessSection(window.startMs, window.endMs, value.toFloat(), finalPeak) else null
     }
 
     private fun lufs(power: Double) = if (power > 0) -0.691 + 10 * log10(power) else Double.NEGATIVE_INFINITY

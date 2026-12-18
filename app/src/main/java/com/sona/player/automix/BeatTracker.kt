@@ -43,12 +43,14 @@ internal object BeatTracker {
                 bestLag = lag
             }
         }
-        if (6000.0 / bestLag < 88.0) {
+        val detectedBpm = 6000.0 / bestLag
+        if (detectedBpm < 88.0) {
             val center = (bestLag / 2.0).roundToInt()
             val doubleLag = ((center - 1)..(center + 1))
                 .filter { it in minLag..maxLag }
                 .maxByOrNull { correlation[it] }
-            if (doubleLag != null && correlation[doubleLag] >= correlation[bestLag] * 0.35) {
+            val doubleThreshold = if (detectedBpm < 76.0) 0.35 else 0.58
+            if (doubleLag != null && correlation[doubleLag] >= correlation[bestLag] * doubleThreshold) {
                 bestLag = doubleLag
             }
         }
@@ -91,10 +93,14 @@ internal object BeatTracker {
             val matched = mutableListOf<Double>()
             var expected = first
             var total = 0
+            var peakIdx = 0
             while (expected <= novelty.size * 10.0) {
                 total++
-                val actual = peaks.minByOrNull { abs(it - expected) }
-                if (actual != null && abs(actual - expected) <= tolerance) matched += actual
+                while (peakIdx + 1 < peaks.size && abs(peaks[peakIdx + 1] - expected) <= abs(peaks[peakIdx] - expected)) {
+                    peakIdx++
+                }
+                val actual = peaks[peakIdx]
+                if (abs(actual - expected) <= tolerance) matched += actual
                 expected += periodMs
             }
             val coverage = matched.size.toDouble() / total.coerceAtLeast(1)

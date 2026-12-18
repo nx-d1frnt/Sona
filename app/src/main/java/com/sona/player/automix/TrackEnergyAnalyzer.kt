@@ -9,8 +9,10 @@ import kotlin.math.sqrt
 internal object TrackEnergyAnalyzer {
     const val VERSION = 3
 
-    fun analyze(windows: List<AudioWindow>, bpm: Float? = null): Float? {
-        val scores = windows.mapNotNull(::windowScore)
+    fun analyze(windows: List<AudioWindow>, bpm: Float? = null): Float? =
+        combineWindowScores(windows.mapNotNull(::windowScore), bpm)
+
+    fun combineWindowScores(scores: List<Float>, bpm: Float? = null): Float? {
         if (scores.isEmpty()) return null
         val audible = scores.filter { it > 0f }
         if (audible.isEmpty()) return 0f
@@ -23,7 +25,7 @@ internal object TrackEnergyAnalyzer {
         return (baseEnergy * tempoFactor).coerceIn(0f, 1f)
     }
 
-    private fun windowScore(window: AudioWindow): Float? {
+    internal fun windowScore(window: AudioWindow): Float? {
         if (window.sampleRate < 8000 || window.samples.size < window.sampleRate / 2 ||
             window.samples.any { !it.isFinite() }) return null
         val envelope = window.rmsEnvelope(25)

@@ -34,7 +34,12 @@ data class VocalSection(val startMs: Long, val endMs: Long, val score: Float)
 /** Local mono loudness estimate and observed sample peak, not full-track integrated LUFS. */
 data class LoudnessSection(val startMs: Long, val endMs: Long, val lufs: Float, val samplePeak: Float)
 
-internal data class AudioWindow(val startMs: Long, val samples: FloatArray, val sampleRate: Int = 16_000) {
+internal data class AudioWindow(
+    val startMs: Long,
+    val samples: FloatArray,
+    val sampleRate: Int = 16_000,
+    val rawSamplePeak: Float? = null
+) {
     val endMs: Long get() = startMs + samples.size * 1000L / sampleRate
 
     fun rmsEnvelope(frameMs: Int): FloatArray {

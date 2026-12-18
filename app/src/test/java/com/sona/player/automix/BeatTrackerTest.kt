@@ -107,4 +107,35 @@ class BeatTrackerTest {
         assertTrue("Expected downbeat on kick, got phase=${section.downbeatPhase}", section.downbeatPhase % 2 == 0)
     }
 
+    @Test fun eightyTwoBpmKickWithQuietEighthNoteHiHatsDoesNotDouble() {
+        val bpm = 82.0
+        val beatSec = 60.0 / bpm
+        val seconds = 20
+        val samples = FloatArray(seconds * 16_000)
+        var t = 0.2
+        var step = 0
+        val rng = java.util.Random(7)
+        while (t < seconds - 0.2) {
+            val start = (t * 16_000).roundToInt()
+            if (step % 2 == 0) {
+                for (i in 0 until 900) {
+                    samples[start + i] += (sin(2 * PI * 70 * i / 16_000) * exp(-i / 200.0) * 0.9).toFloat()
+                }
+            } else {
+                // Quiet eighth-note off-beat hi-hat
+                var prev = 0.0
+                for (i in 0 until 300) {
+                    val n = rng.nextDouble() * 2.0 - 1.0
+                    val hp = n - prev
+                    prev = n
+                    samples[start + i] += (hp * exp(-i / 80.0) * 0.12).toFloat()
+                }
+            }
+            step++
+            t += beatSec / 2.0
+        }
+        val section = requireNotNull(BeatTracker.analyze(AudioWindow(0L, samples)))
+        assertEquals(bpm, section.bpm.toDouble(), 3.0)
+    }
+
 }

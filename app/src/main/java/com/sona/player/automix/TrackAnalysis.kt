@@ -113,7 +113,8 @@ data class TrackAnalysis(
     val keyIndex: Int = -1,           // 0..11 major tonic (C..B), 12..23 minor tonic; -1 unknown
     val keyConfidence: Float = 0f,
     val keyAnalyzed: Boolean = false,  // Key pass attempted (a null key may still be a valid result)
-    val energyAnalysisVersion: Int = TrackEnergyAnalyzer.VERSION
+    val energyAnalysisVersion: Int = TrackEnergyAnalyzer.VERSION,
+    val analysisFailed: Boolean = false
 ) {
     val musicalKey: MusicalKey? get() = MusicalKey.fromIndex(keyIndex, keyConfidence)
 

@@ -29,7 +29,7 @@ class AutoAnalysisJobService : JobService() {
                 val runner = LibraryAnalysisRunner(
                     context = applicationContext,
                     force = false,
-                    onProgress = { state -> LibraryAnalysisService.updateState { state } }
+                    onUpdateState = { transform -> LibraryAnalysisService.updateState(transform) }
                 )
                 runner.execute()
                 LibraryAnalysisService.updateState { it.copy(running = false, etaMillis = null) }

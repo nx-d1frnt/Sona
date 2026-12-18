@@ -85,4 +85,13 @@ class TrackEnergyAnalyzerTest {
         val energy = requireNotNull(TrackEnergyAnalyzer.analyze(listOf(danceBanger), 128f))
         assertTrue("energy=$energy should be >= 0.70f", energy >= 0.70f)
     }
+
+    @Test fun streamingCombineWindowScoresMatchesBatchAnalyze() {
+        val windows = listOf(tone(), drums(), drums(0.25f))
+        val batch = TrackEnergyAnalyzer.analyze(windows, 124f)
+        val streamed = TrackEnergyAnalyzer.combineWindowScores(
+            windows.mapNotNull(TrackEnergyAnalyzer::windowScore), 124f
+        )
+        assertEquals(batch!!, streamed!!, 0.0001f)
+    }
 }

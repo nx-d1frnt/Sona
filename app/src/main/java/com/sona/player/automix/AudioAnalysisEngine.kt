@@ -2,9 +2,11 @@ package com.sona.player.automix
 
 import android.content.Context
 import com.sona.player.data.model.Song
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -60,8 +62,20 @@ class AudioAnalysisEngine(private val context: Context) {
     private val maxParallelDecoders = minOf(4, maxOf(2, Runtime.getRuntime().availableProcessors() - 1))
     private val codecSemaphore = Semaphore(maxParallelDecoders)
     private val cacheSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var pendingSave: kotlinx.coroutines.Job? = null
-    suspend fun flushPendingWrites() { pendingSave?.join() }
+
+    private sealed interface SaveRequest {
+        data class Track(val analysis: TrackAnalysis) : SaveRequest
+        data class Flush(val done: CompletableDeferred<Unit>) : SaveRequest
+    }
+
+    private val saveChannel = Channel<SaveRequest>(Channel.UNLIMITED)
+
+    suspend fun flushPendingWrites() {
+        val done = CompletableDeferred<Unit>()
+        if (saveChannel.trySend(SaveRequest.Flush(done)).isSuccess) {
+            done.await()
+        }
+    }
 
     private companion object {
         const val VOCAL_DETECTORS = 2
@@ -69,6 +83,16 @@ class AudioAnalysisEngine(private val context: Context) {
     }
 
     init {
+        cacheSaveScope.launch {
+            for (req in saveChannel) {
+                when (req) {
+                    is SaveRequest.Track -> try {
+                        dbHelper.insertOrUpdate(req.analysis)
+                    } catch (_: Exception) {}
+                    is SaveRequest.Flush -> req.done.complete(Unit)
+                }
+            }
+        }
         loadCacheFromDisk()
     }
 
@@ -78,66 +102,87 @@ class AudioAnalysisEngine(private val context: Context) {
 
     fun needsAnalysis(songId: Long): Boolean {
         val cached = memoryCache[songId] ?: return true
+        if (cached.analysisFailed) return false
         return !cached.isComplete || !cached.hasCurrentVocalAnalysis
     }
 
     suspend fun analyzeSong(song: Song, force: Boolean = false): TrackAnalysis {
-        memoryCache[song.id]?.takeIf { !force && it.isComplete && it.hasCurrentVocalAnalysis }?.let { return it }
+        memoryCache[song.id]?.takeIf { !force && (it.analysisFailed || (it.isComplete && it.hasCurrentVocalAnalysis)) }?.let { return it }
 
         val analysis = codecSemaphore.withPermit {
-            memoryCache[song.id]?.takeIf { !force && it.isComplete && it.hasCurrentVocalAnalysis }?.let { return@withPermit it }
+            memoryCache[song.id]?.takeIf { !force && (it.analysisFailed || (it.isComplete && it.hasCurrentVocalAnalysis)) }?.let { return@withPermit it }
             val existing = if (force) null else memoryCache[song.id]?.takeIf { it.featureAnalysisAttempted }
-            withContext(Dispatchers.Default) {
+            val computed = withContext(Dispatchers.Default) {
                 // Shared model inference is serialized. Allow for the other in-flight
                 // tracks too; on slower devices a single vocal pass can take ~45s.
                 withTimeoutOrNull(90_000L * maxParallelDecoders) {
                     if (existing == null) decodeAndAnalyze(song) else enrichMissing(song, existing)
-                } ?: existing?.copy(loudnessAnalyzed = true, keyAnalyzed = true) ?: createFallbackAnalysis(song)
-            }.also {
-                memoryCache[song.id] = it
-                saveTrackToDisk(it)
+                }
             }
+            val result = computed ?: existing ?: createFallbackAnalysis(song)
+            if (computed != null || existing == null) {
+                memoryCache[song.id] = result
+                saveTrackToDisk(result)
+            }
+            result
         }
 
         return analysis
     }
 
     // Extend older entries in place: cached beats survive and stale/missing vocals are refreshed.
-    // Only missing or outdated passes are computed from the decoded windows.
+    // Only missing or outdated passes are computed from the streamed decoded windows.
     private suspend fun enrichMissing(song: Song, existing: TrackAnalysis): TrackAnalysis {
         val duration = existing.durationMs
         val ranges = analysisWindowRanges(duration)
-        val windows = mutableListOf<AudioWindow>()
-        windowDecoder.decodeWindows(song, ranges) { windows.add(it) }
+        val energyScores = mutableListOf<Float>()
+        val loudnessSections = mutableListOf<LoudnessSection>()
+        val keySession = KeyDetector.Session()
+        val vocals = mutableListOf<VocalSection>()
+        var windowIdx = 0
+
+        AnalysisPipeline.processStream(
+            produce = { emit ->
+                windowDecoder.decodeWindows(song, ranges) { emit(it) }
+            },
+            consume = { window ->
+                val idx = windowIdx++
+                if (!existing.hasCurrentEnergyAnalysis) {
+                    TrackEnergyAnalyzer.windowScore(window)?.let { energyScores += it }
+                }
+                if (!existing.loudnessAnalyzed) {
+                    LoudnessAnalyzer.analyze(window)?.let { loudnessSections += it }
+                }
+                if (!existing.keyAnalyzed) {
+                    keySession.addWindow(window, weight = if (idx == 1) 2.0 else 1.0)
+                }
+                if (!existing.hasCurrentVocalAnalysis) {
+                    try {
+                        vocals += analyzeVocals(window)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        android.util.Log.w("SonaAnalysis", "Failed to enrich vocals", failure)
+                    }
+                }
+            }
+        )
+
         var result = existing
         if (!existing.hasCurrentEnergyAnalysis) {
-            TrackEnergyAnalyzer.analyze(windows, existing.bpm)?.let { energy ->
+            TrackEnergyAnalyzer.combineWindowScores(energyScores, existing.bpm)?.let { energy ->
                 result = result.copy(energy = energy, energyAnalysisVersion = TrackEnergyAnalyzer.VERSION)
             }
         }
         if (!existing.loudnessAnalyzed) {
-            result = result.copy(loudnessSections = windows.mapNotNull { LoudnessAnalyzer.analyze(it) }, loudnessAnalyzed = true)
+            result = result.copy(loudnessSections = loudnessSections, loudnessAnalyzed = true)
         }
         if (!existing.keyAnalyzed) {
-            val chroma = DoubleArray(12)
-            val frames = windows.sumOf { KeyDetector.accumulate(it, chroma) }
-            val key = KeyDetector.estimate(chroma, frames)
+            val key = keySession.estimate()
             result = result.copy(keyIndex = key?.index ?: -1, keyConfidence = key?.confidence ?: 0f, keyAnalyzed = true)
         }
-        if (!result.hasCurrentVocalAnalysis) {
-            val vocals = mutableListOf<VocalSection>()
-            try {
-                for (window in windows) {
-                    vocals += analyzeVocals(window)
-                }
-                if (vocals.isNotEmpty()) {
-                    result = result.copy(vocalSections = vocals, vocalAnalysisVersion = VocalActivity.VERSION)
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                android.util.Log.w("SonaAnalysis", "Failed to enrich vocals", failure)
-            }
+        if (!result.hasCurrentVocalAnalysis && vocals.isNotEmpty()) {
+            result = result.copy(vocalSections = vocals, vocalAnalysisVersion = VocalActivity.VERSION)
         }
         return result
     }
@@ -157,17 +202,26 @@ class AudioAnalysisEngine(private val context: Context) {
         val durationMs = song.durationMs.coerceAtLeast(15_000L)
 
         val windowRanges = analysisWindowRanges(durationMs)
-        val windows = mutableListOf<AudioWindow>()
         val beats = mutableListOf<BeatSection>()
         val vocals = mutableListOf<VocalSection>()
         val loudnessSections = mutableListOf<LoudnessSection>()
+        val energyScores = mutableListOf<Float>()
+        val keySession = KeyDetector.Session()
         var decodeMs = 0L
         var beatMs = 0L
         var vocalMs = 0L
-        var classifierAvailable = true
-        val chroma = DoubleArray(12)
-        var chromaFrames = 0
         var keyMs = 0L
+        var classifierAvailable = true
+        var windowCount = 0
+
+        var introFrames = FloatArray(0)
+        var introBass = FloatArray(0)
+        var coreFrames = FloatArray(0)
+        var coreBass = FloatArray(0)
+        var coreStartMs = windowRanges[1].first
+        var outroFrames = FloatArray(0)
+        var outroBass = FloatArray(0)
+        var outroStartMs = windowRanges[2].first
 
         AnalysisPipeline.processStream(
             produce = { emit ->
@@ -180,13 +234,31 @@ class AudioAnalysisEngine(private val context: Context) {
                 }
             },
             consume = { window ->
-                windows += window
+                val idx = windowCount++
+                when (idx) {
+                    0 -> {
+                        introFrames = window.rmsEnvelope(25)
+                        introBass = window.bassEnvelope(25)
+                    }
+                    1 -> {
+                        coreStartMs = window.startMs
+                        coreFrames = window.rmsEnvelope(25)
+                        coreBass = window.bassEnvelope(25)
+                    }
+                    2 -> {
+                        outroStartMs = window.startMs
+                        outroFrames = window.rmsEnvelope(40)
+                        outroBass = window.bassEnvelope(40)
+                    }
+                }
+                TrackEnergyAnalyzer.windowScore(window)?.let { energyScores += it }
+
                 val beforeBeats = android.os.SystemClock.elapsedRealtime()
                 BeatTracker.analyze(window)?.let { beats += it }
                 beatMs += android.os.SystemClock.elapsedRealtime() - beforeBeats
 
                 val beforeKey = android.os.SystemClock.elapsedRealtime()
-                chromaFrames += KeyDetector.accumulate(window, chroma)
+                keySession.addWindow(window, weight = if (idx == 1) 2.0 else 1.0)
                 keyMs += android.os.SystemClock.elapsedRealtime() - beforeKey
 
                 LoudnessAnalyzer.analyze(window)?.let { loudnessSections += it }
@@ -208,40 +280,36 @@ class AudioAnalysisEngine(private val context: Context) {
                 vocalMs += android.os.SystemClock.elapsedRealtime() - beforeVocals
             }
         )
-        if (windows.size < 3) {
+        android.util.Log.i("SonaAnalysisPerf", "song=${song.id} decodeMs=$decodeMs beatMs=$beatMs keyMs=$keyMs vocalMs=$vocalMs wallMs=${android.os.SystemClock.elapsedRealtime()-startedAt}")
+        if (windowCount == 0) {
             return createFallbackAnalysis(song)
         }
-        val intro = windows[0]
-        val core = windows[1]
-        val outro = windows[2]
-        val introFrames = intro.rmsEnvelope(25)
-        val introBass = intro.bassEnvelope(25)
-        val coreFrames = core.rmsEnvelope(25)
-        val coreBass = core.bassEnvelope(25)
-        val outroFrames = outro.rmsEnvelope(40)
-        val outroBass = outro.bassEnvelope(40)
-        android.util.Log.i("SonaAnalysisPerf", "song=${song.id} decodeMs=$decodeMs beatMs=$beatMs keyMs=$keyMs vocalMs=$vocalMs wallMs=${android.os.SystemClock.elapsedRealtime()-startedAt}")
-        if (coreFrames.isEmpty()) {
+        val effectiveCoreFrames = when {
+            coreFrames.isNotEmpty() -> coreFrames
+            introFrames.isNotEmpty() -> introFrames
+            else -> outroFrames
+        }
+        if (effectiveCoreFrames.isEmpty()) {
             return createFallbackAnalysis(song)
         }
 
-        val avgRms = coreFrames.average().toFloat()
-        val peakRms = (coreFrames.maxOrNull() ?: 0.2f).coerceAtLeast(0.01f)
+        val avgRms = effectiveCoreFrames.average().toFloat()
+        val peakRms = (effectiveCoreFrames.maxOrNull() ?: 0.2f).coerceAtLeast(0.01f)
 
         // 2. Compute BPM via onset flux autocorrelation on 40 Hz core envelope (with half-time octave folding)
-        // Preserve the tempo detector's existing octave prior independently of the new energy scale.
         val coreLevelPrior = ((20f * log10(avgRms.coerceAtLeast(0.0005f)) + 38f) / 32f)
             .coerceIn(0.12f, 0.98f)
-        val measuredBpm = selectTrackBpm(beats, core.startMs)
+        val measuredBpm = selectTrackBpm(beats, coreStartMs)
         val estimatedBpm = measuredBpm ?: estimateBpmFromEnvelope(
-            envelope = coreFrames,
+            envelope = effectiveCoreFrames,
             envelopeHz = 40f,
             coreLevelPrior = coreLevelPrior,
             songId = song.id
         )
 
         // 3. Estimate acoustic intensity across all decoded structural windows.
-        val normalizedEnergy = TrackEnergyAnalyzer.analyze(windows, estimatedBpm) ?: return createFallbackAnalysis(song)
+        val normalizedEnergy = TrackEnergyAnalyzer.combineWindowScores(energyScores, estimatedBpm)
+            ?: return createFallbackAnalysis(song)
 
         // 4. Recommended DJ Transition Duration based on BPM (8 bars / 16 beats of musical overlap)
         val recommendedMixDurationMs = when {
@@ -251,42 +319,50 @@ class AudioAnalysisEngine(private val context: Context) {
         }
 
         // 5. Compute Smart Phrase & Beat-Drop Entry Points (cueInMs & deepCueInMs)
-        // Enters away from 0:00 whenever a track has a slow/ambient/beatless intro, aligning the beat drop with the Bass Swap!
-        val (cueInMs, deepCueInMs) = findSmartEntryPoints(
-            introFrames = introFrames,
-            introBass = introBass,
-            frameDurationMs = 25L,
-            avgCoreRms = avgRms,
-            peakCoreRms = peakRms,
-            estimatedBpm = estimatedBpm,
-            recommendedMixDurationMs = recommendedMixDurationMs,
-            durationMs = durationMs
-        )
+        val (cueInMs, deepCueInMs) = if (introFrames.isNotEmpty()) {
+            findSmartEntryPoints(
+                introFrames = introFrames,
+                introBass = introBass,
+                frameDurationMs = 25L,
+                avgCoreRms = avgRms,
+                peakCoreRms = peakRms,
+                estimatedBpm = estimatedBpm,
+                recommendedMixDurationMs = recommendedMixDurationMs,
+                durationMs = durationMs
+            )
+        } else 0L to 0L
 
         // 6. Compute Structural Outro Phrase Mix-Out point (70%..90% of track, adapting per song)
-        val mixOutMs = findOutroTransitionPoint(
-            outroFrames = outroFrames,
-            outroBass = outroBass,
-            outroStartMs = outro.startMs,
-            frameDurationMs = 40L,
-            avgCoreRms = avgRms,
-            estimatedBpm = estimatedBpm,
-            recommendedMixDurationMs = recommendedMixDurationMs,
-            durationMs = durationMs
-        )
+        val mixOutMs = if (outroFrames.isNotEmpty()) {
+            findOutroTransitionPoint(
+                outroFrames = outroFrames,
+                outroBass = outroBass,
+                outroStartMs = outroStartMs,
+                frameDurationMs = 40L,
+                avgCoreRms = avgRms,
+                estimatedBpm = estimatedBpm,
+                recommendedMixDurationMs = recommendedMixDurationMs,
+                durationMs = durationMs
+            )
+        } else {
+            (durationMs * 0.82f).toLong().coerceIn(
+                (durationMs * 0.72f).toLong(),
+                (durationMs - recommendedMixDurationMs - 1500L).coerceAtLeast((durationMs * 0.72f).toLong())
+            )
+        }
 
         // 7. Compute Mid-Track Breakdown / Post-Chorus Mix-Out point (strictly >= 50% of track: 50%..67%)
         val midPoint = MidTrackTransitionDetector.detect(
-            coreFrames = coreFrames,
-            coreStartMs = core.startMs,
+            coreFrames = effectiveCoreFrames,
+            coreStartMs = coreStartMs,
             frameDurationMs = 25L,
             estimatedBpm = estimatedBpm,
             durationMs = durationMs,
             mixOutMs = mixOutMs,
-            bassFrames = coreBass
+            bassFrames = if (coreBass.isNotEmpty()) coreBass else introBass
         )
 
-        val key = KeyDetector.estimate(chroma, chromaFrames)
+        val key = keySession.estimate()
 
         return TrackAnalysis(
             songId = song.id,
@@ -585,13 +661,23 @@ class AudioAnalysisEngine(private val context: Context) {
             return fallbackBpmForId(songId)
         }
 
-        var rawBpm = (60f * envelopeHz) / bestLag
+        var refinedLag = bestLag.toFloat()
+        if (bestLag > minLag && bestLag < maxLag) {
+            val a = corrByLag[bestLag - 1]
+            val b = corrByLag[bestLag]
+            val c = corrByLag[bestLag + 1]
+            val denom = a - 2f * b + c
+            if (abs(denom) > 1e-9f) {
+                refinedLag += (0.5f * (a - c) / denom).coerceIn(-0.5f, 0.5f)
+            }
+        }
+        var rawBpm = (60f * envelopeHz) / refinedLag
         // Octave folding: if autocorrelation locked onto a 2-bar half-time subharmonic (e.g. 73 BPM instead of 146 BPM),
-        // Check the double-time lag and retain the historical core-level octave prior.
+        // double only when double-time correlation strongly supports it.
         if (rawBpm < 88f) {
             val halfLag = (bestLag / 2).coerceIn(minLag, maxLag)
             val doubleTimeCorr = corrByLag[halfLag]
-            if (doubleTimeCorr >= bestCorr * 0.58f || coreLevelPrior >= 0.48f) {
+            if (doubleTimeCorr >= bestCorr * 0.58f) {
                 rawBpm *= 2f
             }
         }
@@ -620,7 +706,8 @@ class AudioAnalysisEngine(private val context: Context) {
             crossfadeDurationMs = mixDuration,
             loudnessAnalyzed = true,
             keyAnalyzed = true, // Decode failed; don't retry the key pass forever
-            durationMs = duration
+            durationMs = duration,
+            analysisFailed = true
         )
     }
 
@@ -749,10 +836,6 @@ class AudioAnalysisEngine(private val context: Context) {
      * Saves the individual track analysis to local SQLite storage in O(1) time.
      */
     private fun saveTrackToDisk(analysis: TrackAnalysis) {
-        pendingSave = cacheSaveScope.launch {
-            try {
-                dbHelper.insertOrUpdate(analysis)
-            } catch (_: Exception) {}
-        }
+        saveChannel.trySend(SaveRequest.Track(analysis))
     }
 }

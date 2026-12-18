@@ -169,23 +169,20 @@ internal class VocalDetector(
                     val score = if (squareSum / (s1 - s0) < 1e-8) {
                         0f
                     } else {
-                        var sum = 0.0
-                        var count = 0
-                        for (f in frameScores.indices) {
-                            val center = f * KaldiFbank.FRAME_SHIFT + KaldiFbank.FRAME_LENGTH / 2
-                            if (center in s0 until s1) {
-                                sum += frameScores[f]
-                                count++
-                            }
-                        }
-                        if (count > 0) {
-                            (sum / count).toFloat().coerceIn(0f, 1f)
+                        val halfWin = KaldiFbank.FRAME_LENGTH / 2
+                        val f0 = kotlin.math.ceil((s0 - halfWin).toDouble() / KaldiFbank.FRAME_SHIFT)
+                            .toInt().coerceIn(0, frameScores.size)
+                        val f1 = kotlin.math.floor((s1 - 1 - halfWin).toDouble() / KaldiFbank.FRAME_SHIFT)
+                            .toInt().coerceIn(-1, frameScores.lastIndex)
+                        if (f1 >= f0) {
+                            var sum = 0.0
+                            for (f in f0..f1) sum += frameScores[f]
+                            (sum / (f1 - f0 + 1)).toFloat().coerceIn(0f, 1f)
                         } else {
-                            // Short tail bucket past the last frame center: use nearest frame.
+                            // Short tail bucket past the last frame center: use nearest frame in O(1).
                             val mid = (s0 + s1) / 2
-                            val nearest = frameScores.indices.minByOrNull { f ->
-                                abs(f * KaldiFbank.FRAME_SHIFT + KaldiFbank.FRAME_LENGTH / 2 - mid)
-                            } ?: 0
+                            val nearest = kotlin.math.round((mid - halfWin).toDouble() / KaldiFbank.FRAME_SHIFT)
+                                .toInt().coerceIn(0, frameScores.lastIndex)
                             frameScores[nearest].coerceIn(0f, 1f)
                         }
                     }

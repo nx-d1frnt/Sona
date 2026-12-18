@@ -118,4 +118,26 @@ class KeyDetectorTest {
             clearKey.confidence > tiedKey.confidence
         )
     }
+
+    @Test
+    fun sessionWeightsCoreHigherThanIntroAndComputesGlobalTuning() {
+        val rate = 16_000
+        // Slightly sharp intro in F# (distorted/noisy) vs clean A432 C major core
+        val introSamples = FloatArray(4 * rate)
+        for (note in intArrayOf(66, 70, 73)) {
+            val freq = 445.0 * 2.0.pow((note - 69) / 12.0)
+            for (i in introSamples.indices) introSamples[i] += (0.08 * sin(2 * PI * freq * i / rate)).toFloat()
+        }
+        val coreSamples = FloatArray(12 * rate)
+        for (note in intArrayOf(48, 52, 55, 60, 64, 67, 72)) {
+            val freq = 432.0 * 2.0.pow((note - 69) / 12.0)
+            for (i in coreSamples.indices) coreSamples[i] += (0.12 * sin(2 * PI * freq * i / rate)).toFloat()
+        }
+        val session = KeyDetector.Session()
+        session.addWindow(AudioWindow(0L, introSamples, rate), weight = 1.0)
+        session.addWindow(AudioWindow(50_000L, coreSamples, rate), weight = 2.0)
+        val key = session.estimate()
+        assertNotNull(key)
+        assertEquals(8, key!!.camelotNumber)
+    }
 }

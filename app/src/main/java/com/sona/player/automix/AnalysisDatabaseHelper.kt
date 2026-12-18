@@ -6,6 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.roundToInt
 
 /**
  * High-performance, crash-resilient local SQLite storage for Automix track analysis.
@@ -19,7 +22,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_automix_analysis.db"
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 7
 
         private const val TABLE_NAME = "track_analysis"
         private const val COL_SONG_ID = "song_id"
@@ -37,11 +40,13 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_LOUDNESS_ANALYZED = "loudness_analyzed"
         private const val COL_BEATS_JSON = "beats_json"
         private const val COL_VOCALS_JSON = "vocals_json"
+        private const val COL_VOCALS_BLOB = "vocals_blob"
         private const val COL_VOCAL_VERSION = "vocal_version"
         private const val COL_LOUDNESS_JSON = "loudness_json"
         private const val COL_KEY_INDEX = "key_index"
         private const val COL_KEY_CONFIDENCE = "key_confidence"
         private const val COL_KEY_ANALYZED = "key_analyzed"
+        private const val COL_ANALYSIS_FAILED = "analysis_failed"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -63,15 +68,16 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 $COL_LOUDNESS_ANALYZED INTEGER NOT NULL,
                 $COL_BEATS_JSON TEXT,
                 $COL_VOCALS_JSON TEXT,
+                $COL_VOCALS_BLOB BLOB,
                 $COL_VOCAL_VERSION INTEGER NOT NULL DEFAULT 0,
                 $COL_LOUDNESS_JSON TEXT,
                 $COL_KEY_INDEX INTEGER NOT NULL DEFAULT -1,
                 $COL_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0,
-                $COL_KEY_ANALYZED INTEGER NOT NULL DEFAULT 0
+                $COL_KEY_ANALYZED INTEGER NOT NULL DEFAULT 0,
+                $COL_ANALYSIS_FAILED INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_song_id ON $TABLE_NAME ($COL_SONG_ID)")
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -102,6 +108,11 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 6) {
             // v6: bassline-inclusive FFT key detection and margin-aware confidence.
             db.execSQL("UPDATE $TABLE_NAME SET $COL_KEY_ANALYZED = 0, $COL_KEY_INDEX = -1, $COL_KEY_CONFIDENCE = 0")
+        }
+        if (oldVersion < 7) {
+            // v7: compact binary vocal section storage + failed-track marker.
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_VOCALS_BLOB BLOB")
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_ANALYSIS_FAILED INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -134,6 +145,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             val songIdCol = it.getColumnIndexOrThrow(COL_SONG_ID)
             val bpmCol = it.getColumnIndexOrThrow(COL_BPM)
             val energyCol = it.getColumnIndexOrThrow(COL_ENERGY)
+            val energyVersionCol = it.getColumnIndexOrThrow(COL_ENERGY_VERSION)
             val cueInCol = it.getColumnIndexOrThrow(COL_CUE_IN_MS)
             val mixOutCol = it.getColumnIndexOrThrow(COL_MIX_OUT_MS)
             val midMixOutCol = it.getColumnIndexOrThrow(COL_MID_MIX_OUT_MS)
@@ -145,21 +157,26 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             val loudnessAnalyzedCol = it.getColumnIndexOrThrow(COL_LOUDNESS_ANALYZED)
             val beatsJsonCol = it.getColumnIndexOrThrow(COL_BEATS_JSON)
             val vocalsJsonCol = it.getColumnIndexOrThrow(COL_VOCALS_JSON)
+            val vocalsBlobCol = it.getColumnIndexOrThrow(COL_VOCALS_BLOB)
+            val vocalVersionCol = it.getColumnIndexOrThrow(COL_VOCAL_VERSION)
             val loudnessJsonCol = it.getColumnIndexOrThrow(COL_LOUDNESS_JSON)
             val keyIndexCol = it.getColumnIndexOrThrow(COL_KEY_INDEX)
             val keyConfidenceCol = it.getColumnIndexOrThrow(COL_KEY_CONFIDENCE)
             val keyAnalyzedCol = it.getColumnIndexOrThrow(COL_KEY_ANALYZED)
+            val analysisFailedCol = it.getColumnIndexOrThrow(COL_ANALYSIS_FAILED)
 
             while (it.moveToNext()) {
                 val songId = it.getLong(songIdCol)
                 val dur = it.getLong(durationCol).coerceAtLeast(15_000L)
                 val rawMid = it.getLong(midMixOutCol)
                 val safeMid = rawMid.coerceIn((dur * 0.50f).toLong(), (dur * 0.67f).toLong())
+                val vocalsBlob = if (!it.isNull(vocalsBlobCol)) it.getBlob(vocalsBlobCol) else null
+                val vocals = if (vocalsBlob != null) decodeVocalsBlob(vocalsBlob) else parseVocalsJson(it.getString(vocalsJsonCol))
                 val analysis = TrackAnalysis(
                     songId = songId,
                     bpm = it.getFloat(bpmCol),
                     energy = it.getFloat(energyCol),
-                    energyAnalysisVersion = it.getInt(it.getColumnIndexOrThrow(COL_ENERGY_VERSION)),
+                    energyAnalysisVersion = it.getInt(energyVersionCol),
                     cueInMs = it.getLong(cueInCol),
                     mixOutMs = it.getLong(mixOutCol),
                     midMixOutMs = safeMid,
@@ -168,14 +185,15 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                     crossfadeDurationMs = it.getLong(crossfadeCol),
                     durationMs = dur,
                     beatSections = parseBeatsJson(it.getString(beatsJsonCol)),
-                    vocalSections = parseVocalsJson(it.getString(vocalsJsonCol)),
-                    vocalAnalysisVersion = it.getInt(it.getColumnIndexOrThrow(COL_VOCAL_VERSION)),
+                    vocalSections = vocals,
+                    vocalAnalysisVersion = it.getInt(vocalVersionCol),
                     loudnessSections = parseLoudnessJson(it.getString(loudnessJsonCol)),
                     featureAnalysisAttempted = it.getInt(featAttemptedCol) == 1,
                     loudnessAnalyzed = it.getInt(loudnessAnalyzedCol) == 1,
                     keyIndex = it.getInt(keyIndexCol).takeIf { k -> k in 0..23 } ?: -1,
                     keyConfidence = it.getFloat(keyConfidenceCol).takeIf { c -> c.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
-                    keyAnalyzed = it.getInt(keyAnalyzedCol) == 1
+                    keyAnalyzed = it.getInt(keyAnalyzedCol) == 1,
+                    analysisFailed = it.getInt(analysisFailedCol) == 1
                 )
                 result[songId] = analysis
             }
@@ -211,15 +229,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             }
         }.toString()
 
-        val vocalsJson = JSONArray().apply {
-            analysis.vocalSections.forEach { section ->
-                put(JSONObject().apply {
-                    put("start", section.startMs)
-                    put("end", section.endMs)
-                    put("score", section.score)
-                })
-            }
-        }.toString()
+        val vocalsBlob = encodeVocalsBlob(analysis.vocalSections)
 
         val loudnessJson = JSONArray().apply {
             analysis.loudnessSections.forEach { section ->
@@ -247,13 +257,46 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put(COL_FEATURE_ANALYSIS_ATTEMPTED, if (analysis.featureAnalysisAttempted) 1 else 0)
             put(COL_LOUDNESS_ANALYZED, if (analysis.loudnessAnalyzed) 1 else 0)
             put(COL_BEATS_JSON, beatsJson)
-            put(COL_VOCALS_JSON, vocalsJson)
+            putNull(COL_VOCALS_JSON)
+            put(COL_VOCALS_BLOB, vocalsBlob)
             put(COL_VOCAL_VERSION, analysis.vocalAnalysisVersion)
             put(COL_LOUDNESS_JSON, loudnessJson)
             put(COL_KEY_INDEX, analysis.keyIndex)
             put(COL_KEY_CONFIDENCE, if (analysis.keyConfidence.isFinite()) analysis.keyConfidence else 0f)
             put(COL_KEY_ANALYZED, if (analysis.keyAnalyzed) 1 else 0)
+            put(COL_ANALYSIS_FAILED, if (analysis.analysisFailed) 1 else 0)
         }
+    }
+
+    private fun encodeVocalsBlob(sections: List<VocalSection>): ByteArray {
+        val buf = ByteBuffer.allocate(5 + sections.size * 17).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(1) // format version
+        buf.putInt(sections.size)
+        for (s in sections) {
+            buf.putLong(s.startMs)
+            buf.putLong(s.endMs)
+            val q = (s.score.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+            buf.put(q.toByte())
+        }
+        return buf.array()
+    }
+
+    private fun decodeVocalsBlob(blob: ByteArray): List<VocalSection> {
+        if (blob.size < 5) return emptyList()
+        val buf = ByteBuffer.wrap(blob).order(ByteOrder.LITTLE_ENDIAN)
+        if (buf.get().toInt() != 1) return emptyList()
+        val count = buf.getInt()
+        if (count <= 0 || blob.size < 5 + count * 17) return emptyList()
+        val result = ArrayList<VocalSection>(count)
+        for (i in 0 until count) {
+            val start = buf.getLong()
+            val end = buf.getLong()
+            val q = buf.get().toInt() and 0xFF
+            if (end > start) {
+                result += VocalSection(start, end, q / 255f)
+            }
+        }
+        return result
     }
 
     private fun parseBeatsJson(json: String?): List<BeatSection> {

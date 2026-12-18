@@ -163,4 +163,19 @@ class VocalDetectorTest {
         assertTrue(refreshed.hasCurrentVocalAnalysis)
         assertEquals(100, refreshed.vocalPercentage)
     }
+
+    @Test
+    fun aggregateSectionsMatchesExactFrameCenterBoundaries() {
+        val samples = FloatArray(3 * 16_000) { 0.15f }
+        val frames = FloatArray(KaldiFbank.frameCount(samples.size)) { f ->
+            val centerMs = (f * KaldiFbank.FRAME_SHIFT + KaldiFbank.FRAME_LENGTH / 2) * 1000L / KaldiFbank.SAMPLE_RATE
+            if (centerMs in 1000L until 2000L) 0.9f else 0.1f
+        }
+        val sections = VocalDetector.aggregateSections(0L, samples, frames, sectionMs = 250L)
+        assertEquals(12, sections.size)
+        for (sec in sections) {
+            val expected = if (sec.startMs in 1000L until 2000L) 0.9f else 0.1f
+            assertEquals("section ${sec.startMs}..${sec.endMs}", expected, sec.score, 0.001f)
+        }
+    }
 }

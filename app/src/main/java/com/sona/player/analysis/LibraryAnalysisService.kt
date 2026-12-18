@@ -15,6 +15,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicInteger
 
 data class LibraryAnalysisState(
     val running: Boolean = false, val total: Int = 0, val completed: Int = 0,
@@ -57,6 +58,7 @@ class LibraryAnalysisService : Service() {
     private var work: Job? = null
     private val prefs by lazy { getSharedPreferences("library_analysis_task", MODE_PRIVATE) }
     private var wakeLock: PowerManager.WakeLock? = null
+    private val activeWakeLocks = AtomicInteger(0)
     private var lastNotificationAt = 0L
 
     override fun onCreate() {
@@ -97,7 +99,7 @@ class LibraryAnalysisService : Service() {
                 val runner = LibraryAnalysisRunner(
                     context = applicationContext,
                     force = force,
-                    onProgress = { state -> mutableState.value = state },
+                    onUpdateState = { transform -> mutableState.update(transform) },
                     onPublishNotification = { publish() },
                     onAcquireWakeLock = { acquireWakeLock() },
                     onReleaseWakeLock = { releaseWakeLock() }
@@ -150,14 +152,35 @@ class LibraryAnalysisService : Service() {
         }
     }
 
-    private fun acquireWakeLock() { if (wakeLock?.isHeld != true) wakeLock?.acquire(90_000L) }
-    private fun releaseWakeLock() { if (wakeLock?.isHeld == true) wakeLock?.release() }
+    private fun acquireWakeLock() {
+        activeWakeLocks.incrementAndGet()
+        synchronized(this) {
+            if (wakeLock?.isHeld != true) wakeLock?.acquire(180_000L)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val remaining = activeWakeLocks.updateAndGet { (it - 1).coerceAtLeast(0) }
+        if (remaining == 0) {
+            synchronized(this) {
+                if (wakeLock?.isHeld == true) wakeLock?.release()
+            }
+        }
+    }
+
+    private fun forceReleaseWakeLock() {
+        activeWakeLocks.set(0)
+        synchronized(this) {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+    }
+
     private fun finish(cancelled: Boolean = false, message: String = "") {
         prefs.edit().putBoolean("running", false).remove("done").apply()
         mutableState.value = mutableState.value.copy(running = false, waitingForPlayback = false,
             cancelled = cancelled, message = message, etaMillis = null)
         work?.cancel()
-        releaseWakeLock()
+        forceReleaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -168,7 +191,7 @@ class LibraryAnalysisService : Service() {
     override fun onDestroy() {
         work?.cancel()
         scope.cancel()
-        releaseWakeLock()
+        forceReleaseWakeLock()
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null

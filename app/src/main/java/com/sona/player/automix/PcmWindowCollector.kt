@@ -15,6 +15,7 @@ internal class PcmWindowCollector(private val startMs: Long, private val duratio
     private var previous = 0f
     private var lowPass = 0f
     private var lowPass2 = 0f
+    private var rawSamplePeak = 0f
 
     fun append(pcm: ByteBuffer, presentationTimeUs: Long, sampleRate: Int, channels: Int, floatPcm: Boolean) {
         require(sampleRate > 0 && channels in 1..8)
@@ -37,7 +38,7 @@ internal class PcmWindowCollector(private val startMs: Long, private val duratio
             if (last != null && timeUs <= last) continue // Some codecs repeat priming frames.
             if (last != null && timeUs - last > maxOf(2000L, 2_000_000L / sampleRate)) {
                 val gapUs = timeUs - last
-                require(gapUs <= 50_000L) { "Discontinuous PCM timestamps gapUs=$gapUs rate=$sampleRate" }
+                require(gapUs <= 150_000L) { "Discontinuous PCM timestamps gapUs=$gapUs rate=$sampleRate" }
                 // Preserve source time across a short codec priming/padding gap. Compressing
                 // it would shift every stored beat/vocal timestamp after the gap.
                 val expectedSize = (((timeUs - requireNotNull(firstTimeUs)) * 16_000L) / 1_000_000L)
@@ -55,7 +56,10 @@ internal class PcmWindowCollector(private val startMs: Long, private val duratio
             for (channel in 0 until channels) {
                 val index = origin + frame * frameBytes + channel * bytesPerSample
                 val value = if (floatPcm) pcm.getFloat(index) else pcm.getShort(index) / 32768f
-                mono += if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f
+                val clamped = if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f
+                val absVal = kotlin.math.abs(clamped)
+                if (absVal > rawSamplePeak) rawSamplePeak = absVal
+                mono += clamped
             }
             mono /= channels
             lowPass += alpha * (mono - lowPass)
@@ -73,5 +77,9 @@ internal class PcmWindowCollector(private val startMs: Long, private val duratio
         pcm.position(pcm.limit())
     }
 
-    fun window() = AudioWindow(firstTimeUs?.div(1000L) ?: startMs, output.copyOf(size))
+    fun window() = AudioWindow(
+        startMs = firstTimeUs?.div(1000L) ?: startMs,
+        samples = output.copyOf(size),
+        rawSamplePeak = if (rawSamplePeak > 0f) rawSamplePeak else null
+    )
 }
