@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -34,8 +35,19 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import com.sona.player.ui.theme.LocalExpressiveAnimations
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.sin
@@ -55,8 +67,10 @@ fun ExpressiveWaveSlider(
     targetPrimaryColor: Color? = null,
     bpm: Float? = null,
     activeTempoRatio: Float = 1.0f,
-    animatedProgress: State<Float>? = null
+    animatedProgress: State<Float>? = null,
+    contentDescription: String = ""
 ) {
+    val expressiveAnimations = LocalExpressiveAnimations.current
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(progress) }
 
@@ -79,7 +93,7 @@ fun ExpressiveWaveSlider(
         label = "MixEmphasis"
     )
     val waveAmplitudeRatio by animateFloatAsState(
-        targetValue = if (isPlaying && !isDragging) 1f else 0f,
+        targetValue = if (expressiveAnimations && isPlaying && !isDragging) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
         label = "WaveAmplitude"
     )
@@ -118,8 +132,8 @@ fun ExpressiveWaveSlider(
         effectiveBpm?.let { (120f / it).coerceIn(0.6f, 2.4f) } ?: 1.6f
     )
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
+    LaunchedEffect(isPlaying, expressiveAnimations) {
+        if (!isPlaying || !expressiveAnimations) return@LaunchedEffect
         val durationScale = coroutineContext[MotionDurationScale]
         var lastFrame = withFrameNanos { it }
         while (isActive) {
@@ -138,6 +152,31 @@ fun ExpressiveWaveSlider(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp)
+            .focusable()
+            .onKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
+                val delta = when (keyEvent.key) {
+                    Key.DirectionRight -> 0.05f
+                    Key.DirectionLeft -> -0.05f
+                    else -> return@onKeyEvent false
+                }
+                val target = (activeProgress + delta).coerceIn(0f, 1f)
+                currentOnValueChange(target)
+                currentOnValueChangeFinished(target)
+                true
+            }
+            .semantics {
+                if (contentDescription.isNotEmpty()) {
+                    this.contentDescription = contentDescription
+                }
+                progressBarRangeInfo = ProgressBarRangeInfo(activeProgress, 0f..1f)
+                setProgress { target ->
+                    val clamped = target.coerceIn(0f, 1f)
+                    currentOnValueChange(clamped)
+                    currentOnValueChangeFinished(clamped)
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)

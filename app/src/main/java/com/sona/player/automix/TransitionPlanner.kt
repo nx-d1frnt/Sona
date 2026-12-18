@@ -160,11 +160,22 @@ internal object TransitionPlanner {
             outgoingGain = LoudnessNormalizer.transitionGain(from, out), incomingGain = LoudnessNormalizer.transitionGain(to, cue),
             vocalDuckingActive = vocalDuckingActive)
         if (override != null && !override.isEmpty) {
-            val finalTool = override.tool ?: plan.tool
+            val hasCustomShaping = (override.curves != null && !override.curves.isEmpty) ||
+                override.outgoingSpeedRatio != null || override.incomingSpeedRatio != null
+            val destructiveTools = setOf(
+                AutomixTransitionTool.BEAT_CUT,
+                AutomixTransitionTool.DOWNBEAT_DROP_CUT,
+                AutomixTransitionTool.ECHO_OUT,
+                AutomixTransitionTool.VINYL_BRAKE,
+                AutomixTransitionTool.BEAT_ROLL_DROP
+            )
+            val finalTool = override.tool
+                ?: if (hasCustomShaping && plan.tool in destructiveTools) AutomixTransitionTool.SILKY_WARM_ISOLATOR else plan.tool
             val finalOut = actualOutPositionMs ?: override.mixOutMs?.coerceIn(0L, (from.durationMs - 1000L).coerceAtLeast(0L)) ?: plan.mixOutMs
             val finalCue = override.cueInMs?.coerceIn(0L, (to.durationMs - 1000L).coerceAtLeast(0L)) ?: plan.cueInMs
             val maxAvail = minOf((from.durationMs - finalOut).coerceAtLeast(800L), (to.durationMs - finalCue).coerceAtLeast(800L))
-            val finalDuration = (customDurationMs ?: override.durationMs ?: plan.durationMs).coerceIn(800L, minOf(16_000L, maxAvail))
+            val defaultDur = if (hasCustomShaping && plan.tool != finalTool) baseDuration else plan.durationMs
+            val finalDuration = (customDurationMs ?: override.durationMs ?: defaultDur).coerceIn(800L, minOf(16_000L, maxAvail))
             val overrideRatios = if (finalTool == AutomixTransitionTool.ECHO_OUT || finalTool == AutomixTransitionTool.VINYL_BRAKE ||
                 finalTool == AutomixTransitionTool.DOWNBEAT_DROP_CUT) 1f to 1f
                 else MusicalCueSelector.tempoRatiosAt(from, to, finalOut, finalCue)

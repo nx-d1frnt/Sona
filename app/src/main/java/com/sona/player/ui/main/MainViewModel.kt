@@ -799,6 +799,20 @@ class MainViewModel(
         _artistAlbumViewTarget.value = ArtistAlbumViewTarget.Root
     }
 
+    fun openAlbumByName(albumName: String): Boolean {
+        val album = albums.value.firstOrNull { it.title.equals(albumName, ignoreCase = true) } ?: return false
+        openAlbumDetail(album)
+        selectTab(MainNavTab.ARTISTS_ALBUMS)
+        return true
+    }
+
+    fun openArtistByName(artistName: String): Boolean {
+        val artist = artists.value.firstOrNull { it.name.equals(artistName, ignoreCase = true) } ?: return false
+        openArtistDetail(artist)
+        selectTab(MainNavTab.ARTISTS_ALBUMS)
+        return true
+    }
+
     // Track Options & Details
     fun openTrackOptions(song: Song) {
         _trackForOptions.value = song
@@ -868,8 +882,10 @@ class MainViewModel(
     fun skipToPrevious() = playerManager.skipToPrevious()
     fun seekTo(positionMs: Long) = playerManager.seekTo(positionMs)
     fun toggleShuffle() = playerManager.toggleShuffle()
+    fun setShuffleMode(mode: com.sona.player.automix.ShuffleMode) = playerManager.setShuffleMode(mode)
     fun toggleRepeat() = playerManager.toggleRepeatMode()
     fun toggleAutomix() = playerManager.toggleAutomix()
+    fun setAutomixMode(mode: com.sona.player.automix.AutomixMode) = playerManager.setAutomixMode(mode)
     fun skipToQueueIndex(index: Int) = playerManager.skipToQueueIndex(index)
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = playerManager.moveQueueItem(fromIndex, toIndex)
     fun removeFromQueue(index: Int) = playerManager.removeFromQueue(index)

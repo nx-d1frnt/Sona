@@ -114,7 +114,14 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
     }
 
     /** Overrides bass-cut and/or filter sweeps from user-drawn transition automation curves. */
-    fun applyCustomCurveOverrides(bass: Float?, filter: Float?) {
+    fun applyCustomCurveOverrides(bass: Float?, filter: Float?, hasCustomVolume: Boolean = false) {
+        if (hasCustomVolume) {
+            targetDryMix = 1f
+            targetBrakeActive = false
+            targetBrakeRate = 1f
+            targetLoopDivisor = 0
+            echoOutActive = false
+        }
         if (bass != null && bass.isFinite()) {
             val cut = ((1f - bass.coerceIn(0f, 1f)) * 0.96f)
             targetBassCut = cut

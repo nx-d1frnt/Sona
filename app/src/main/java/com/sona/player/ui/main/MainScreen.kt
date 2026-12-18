@@ -45,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +56,8 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
@@ -65,7 +68,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,6 +150,8 @@ fun MainScreen(
     var forceAnalysis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     val notificationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -177,7 +184,14 @@ fun MainScreen(
         }
     }
 
+    val miniPlayerProgress = if (playerState.durationMs > 0) {
+        playerState.currentPositionMs.toFloat() / playerState.durationMs.toFloat()
+    } else {
+        0f
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (!settingsOpen) {
                 TopAppBar(
@@ -232,24 +246,19 @@ fun MainScreen(
             }
         },
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                val progress = if (playerState.durationMs > 0) {
-                    playerState.currentPositionMs.toFloat() / playerState.durationMs.toFloat()
-                } else {
-                    0f
-                }
+            if (!settingsOpen && !useNavRail) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MiniPlayer(
+                        song = playerState.currentSong,
+                        isPlaying = playerState.isPlaying,
+                        progress = miniPlayerProgress,
+                        automixState = playerState.automix,
+                        onPlayPauseClick = { viewModel.togglePlayPause() },
+                        onNextClick = { viewModel.skipToNext() },
+                        onPreviousClick = { viewModel.skipToPrevious() },
+                        onClick = { isNowPlayingExpanded = true }
+                    )
 
-                MiniPlayer(
-                    song = playerState.currentSong,
-                    isPlaying = playerState.isPlaying,
-                    progress = progress,
-                    automixState = playerState.automix,
-                    onPlayPauseClick = { viewModel.togglePlayPause() },
-                    onNextClick = { viewModel.skipToNext() },
-                    onClick = { isNowPlayingExpanded = true }
-                )
-
-                if (!settingsOpen && !useNavRail) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
@@ -321,9 +330,14 @@ fun MainScreen(
                 }
             }
 
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .weight(1f)
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .weight(1f)
             ) {
             if (settingsOpen) {
@@ -360,31 +374,43 @@ fun MainScreen(
             } else {
                 when (selectedTab) {
                 MainNavTab.HOME -> {
-                    HomeScreen(
-                        allSongs = (uiState as? LibraryUiState.Success)?.songs ?: viewModel.rawSongs.collectAsState().value,
-                        currentSong = playerState.currentSong,
-                        isPlaying = playerState.isPlaying,
-                        favoriteSongs = favoriteSongs,
-                        recentlyAddedSongs = recentlyAddedSongs,
-                        mostPlayedSongs = mostPlayedSongs,
-                        albums = albums,
-                        artists = artists,
-                        isAutomixEnabled = playerState.automix.isEnabled,
-                        onPlaySong = { viewModel.playSong(it) },
-                        onPlayAll = { songs, shuffle -> viewModel.playAll(songs, shuffle) },
-                        onTogglePlayPause = { viewModel.togglePlayPause() },
-                        onQuickAutomix = { viewModel.playQuickAutomix() },
-                        onOpenTrackOptions = { viewModel.openTrackOptions(it) },
-                        onOpenAlbum = { album ->
-                            viewModel.openAlbumDetail(album)
-                            viewModel.selectTab(MainNavTab.ARTISTS_ALBUMS)
-                        },
-                        onOpenArtist = { artist ->
-                            viewModel.openArtistDetail(artist)
-                            viewModel.selectTab(MainNavTab.ARTISTS_ALBUMS)
-                        },
-                        onNavigateToTab = { viewModel.selectTab(it) }
-                    )
+                    when (uiState) {
+                        is LibraryUiState.PermissionRequired,
+                        is LibraryUiState.Loading,
+                        is LibraryUiState.Empty -> {
+                            LibraryStateNotice(
+                                state = uiState,
+                                onRequestPermission = onRequestPermission
+                            )
+                        }
+                        is LibraryUiState.Success -> {
+                            HomeScreen(
+                                allSongs = (uiState as? LibraryUiState.Success)?.songs ?: rawSongs,
+                                currentSong = playerState.currentSong,
+                                isPlaying = playerState.isPlaying,
+                                favoriteSongs = favoriteSongs,
+                                recentlyAddedSongs = recentlyAddedSongs,
+                                mostPlayedSongs = mostPlayedSongs,
+                                albums = albums,
+                                artists = artists,
+                                isAutomixEnabled = playerState.automix.isEnabled,
+                                onPlaySong = { viewModel.playSong(it) },
+                                onPlayAll = { songs, shuffle -> viewModel.playAll(songs, shuffle) },
+                                onTogglePlayPause = { viewModel.togglePlayPause() },
+                                onQuickAutomix = { viewModel.playQuickAutomix() },
+                                onOpenTrackOptions = { viewModel.openTrackOptions(it) },
+                                onOpenAlbum = { album ->
+                                    viewModel.openAlbumDetail(album)
+                                    viewModel.selectTab(MainNavTab.ARTISTS_ALBUMS)
+                                },
+                                onOpenArtist = { artist ->
+                                    viewModel.openArtistDetail(artist)
+                                    viewModel.selectTab(MainNavTab.ARTISTS_ALBUMS)
+                                },
+                                onNavigateToTab = { viewModel.selectTab(it) }
+                            )
+                        }
+                    }
                 }
                 MainNavTab.TRACKS -> {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -563,58 +589,53 @@ fun MainScreen(
                                 .weight(1f)
                         ) {
                             when (val state = uiState) {
-                                is LibraryUiState.PermissionRequired -> {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(
-                                                text = stringResource(R.string.permission_required_message),
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                modifier = Modifier.padding(bottom = 16.dp)
-                                            )
-                                            Button(onClick = onRequestPermission) {
-                                                Text(stringResource(R.string.permission_grant_button))
-                                            }
-                                        }
-                                    }
-                                }
-                                is LibraryUiState.Loading -> {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator()
-                                    }
-                                }
+                                is LibraryUiState.PermissionRequired,
+                                is LibraryUiState.Loading,
                                 is LibraryUiState.Empty -> {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.no_audio_files_found),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    LibraryStateNotice(
+                                        state = state,
+                                        onRequestPermission = onRequestPermission
+                                    )
                                 }
                                 is LibraryUiState.Success -> {
-                                    LazyColumn(
-                                        contentPadding = PaddingValues(bottom = 16.dp)
-                                    ) {
-                                        items(
-                                            items = state.songs,
-                                            key = { it.id }
-                                        ) { song ->
-                                            SongListItem(
-                                                song = song,
-                                                isSelected = playerState.currentSong?.id == song.id,
-                                                isPlaying = playerState.isPlaying && playerState.currentSong?.id == song.id,
-                                                onClick = { viewModel.playSong(song) },
-                                                onOptionsClick = { viewModel.openTrackOptions(song) }
-                                            )
+                                    if (state.songs.isEmpty() && (searchQuery.isNotBlank() || trackFilter.isActive)) {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = stringResource(R.string.tracks_filtered_empty),
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(bottom = 12.dp)
+                                                )
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        viewModel.onSearchQueryChanged("")
+                                                        viewModel.clearTrackFilters()
+                                                    }
+                                                ) {
+                                                    Text(stringResource(R.string.filter_clear))
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        LazyColumn(
+                                            contentPadding = PaddingValues(bottom = 16.dp)
+                                        ) {
+                                            items(
+                                                items = state.songs,
+                                                key = { it.id }
+                                            ) { song ->
+                                                SongListItem(
+                                                    song = song,
+                                                    isSelected = playerState.currentSong?.id == song.id,
+                                                    isPlaying = playerState.isPlaying && playerState.currentSong?.id == song.id,
+                                                    onClick = { viewModel.playSong(song) },
+                                                    onOptionsClick = { viewModel.openTrackOptions(song) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -645,7 +666,9 @@ fun MainScreen(
                                 smartType = vibe.id,
                                 songs = songs
                             )
-                            android.widget.Toast.makeText(context, R.string.smart_mix_saved_toast, android.widget.Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                snackbarHostState.showSnackbar(context.getString(R.string.smart_mix_saved_toast))
+                            }
                         },
                         onOpenCustomPlaylist = { viewModel.openCustomPlaylist(it) },
                         onBackToRoot = { viewModel.closePlaylistSubView() },
@@ -694,9 +717,22 @@ fun MainScreen(
                     )
                 }
             }
+            }
+            if (useNavRail && !settingsOpen) {
+                MiniPlayer(
+                    song = playerState.currentSong,
+                    isPlaying = playerState.isPlaying,
+                    progress = miniPlayerProgress,
+                    automixState = playerState.automix,
+                    onPlayPauseClick = { viewModel.togglePlayPause() },
+                    onNextClick = { viewModel.skipToNext() },
+                    onPreviousClick = { viewModel.skipToPrevious() },
+                    onClick = { isNowPlayingExpanded = true }
+                )
+            }
+            }
         }
     }
-}
 }
 
     // Modal Bottom Sheet: Track Options
@@ -705,14 +741,33 @@ fun MainScreen(
             song = song,
             isFavorite = favorites.contains(song.id),
             onDismiss = { viewModel.closeTrackOptions() },
-            onStartSmartMix = { viewModel.startSmartMix(song) },
-            onPlayNext = { viewModel.playNext(song) },
-            onAddToQueue = { viewModel.addToQueue(song) },
+            onStartSmartMix = {
+                viewModel.startSmartMix(song)
+                scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_smart_mix_started)) }
+            },
+            onPlayNext = {
+                viewModel.playNext(song)
+                scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_playing_next)) }
+            },
+            onAddToQueue = {
+                viewModel.addToQueue(song)
+                scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_added_to_queue)) }
+            },
             onToggleFavorite = { viewModel.toggleFavorite(song.id) },
             onAddToPlaylist = { viewModel.openAddToPlaylist(song) },
             onShowDetails = { viewModel.showTrackDetails(context, song) },
             onShare = { shareSong(song) },
-            onDelete = { viewModel.requestDeleteTrack(song) }
+            onDelete = { viewModel.requestDeleteTrack(song) },
+            onGoToAlbum = {
+                if (viewModel.openAlbumByName(song.album)) {
+                    isNowPlayingExpanded = false
+                }
+            },
+            onGoToArtist = {
+                if (viewModel.openArtistByName(song.artist)) {
+                    isNowPlayingExpanded = false
+                }
+            }
         )
     }
 
@@ -733,7 +788,12 @@ fun MainScreen(
         AddToPlaylistDialog(
             song = song,
             playlists = playlists,
-            onSelectPlaylist = { playlist -> viewModel.addTrackToPlaylist(playlist, song) },
+            onSelectPlaylist = { playlist ->
+                viewModel.addTrackToPlaylist(playlist, song)
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.snackbar_added_to_playlist, playlist.name))
+                }
+            },
             onCreateNewPlaylistClick = { viewModel.openCreatePlaylist() },
             onDismiss = { viewModel.closeAddToPlaylist() }
         )
@@ -794,6 +854,15 @@ fun MainScreen(
             onShuffleClick = { viewModel.toggleShuffle() },
             onRepeatClick = { viewModel.toggleRepeat() },
             onAutomixClick = { viewModel.toggleAutomix() },
+            onSelectAutomixMode = { viewModel.setAutomixMode(it) },
+            onSelectShuffleMode = { viewModel.setShuffleMode(it) },
+            onArtistAlbumClick = {
+                currentSong?.let { song ->
+                    if (viewModel.openAlbumByName(song.album) || viewModel.openArtistByName(song.artist)) {
+                        isNowPlayingExpanded = false
+                    }
+                }
+            },
             onQueueItemClick = { viewModel.skipToQueueIndex(it) },
             onMoveQueueItem = { from, to -> viewModel.moveQueueItem(from, to) },
             onRemoveQueueItem = { viewModel.removeFromQueue(it) },
@@ -816,7 +885,9 @@ fun MainScreen(
                         seedSongId = song.id,
                         songs = queue
                     )
-                    android.widget.Toast.makeText(context, R.string.smart_mix_saved_toast, android.widget.Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        snackbarHostState.showSnackbar(context.getString(R.string.smart_mix_saved_toast))
+                    }
                 }
             }
         )
@@ -903,6 +974,45 @@ fun SongListItem(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryStateNotice(
+    state: LibraryUiState,
+    onRequestPermission: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        when (state) {
+            is LibraryUiState.PermissionRequired -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = stringResource(R.string.permission_required_message),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                    Button(onClick = onRequestPermission) {
+                        Text(stringResource(R.string.permission_grant_button))
+                    }
+                }
+            }
+            is LibraryUiState.Loading -> {
+                CircularProgressIndicator()
+            }
+            is LibraryUiState.Empty -> {
+                Text(
+                    text = stringResource(R.string.no_audio_files_found),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            is LibraryUiState.Success -> Unit
         }
     }
 }

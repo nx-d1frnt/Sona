@@ -14,12 +14,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.DividerDefaults
@@ -61,6 +63,8 @@ fun TrackOptionsMenuSheet(
     onShowDetails: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    onGoToAlbum: (() -> Unit)? = null,
+    onGoToArtist: (() -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 ) {
     ModalBottomSheet(
@@ -179,6 +183,28 @@ fun TrackOptionsMenuSheet(
                     onAddToPlaylist()
                 }
             )
+
+            if (onGoToAlbum != null) {
+                MenuActionItem(
+                    icon = Icons.Rounded.Album,
+                    title = stringResource(R.string.menu_go_to_album),
+                    onClick = {
+                        onDismiss()
+                        onGoToAlbum()
+                    }
+                )
+            }
+
+            if (onGoToArtist != null) {
+                MenuActionItem(
+                    icon = Icons.Rounded.Person,
+                    title = stringResource(R.string.menu_go_to_artist),
+                    onClick = {
+                        onDismiss()
+                        onGoToArtist()
+                    }
+                )
+            }
 
             MenuActionItem(
                 icon = Icons.Rounded.Info,

@@ -333,4 +333,16 @@ class AutomixEqAudioProcessorTest {
         val output = process(proc, loud)
         assertTrue("Every sample in prebuffered muted incoming deck must be 0", output.all { it == 0.toShort() })
     }
+
+    @Test fun customVolumeCurveRestoresDryMixDuringEchoOutTool() {
+        val proc = processor(1)
+        proc.updateOutgoingEq(0.50f, AutomixTransitionTool.ECHO_OUT)
+        proc.applyCustomCurveOverrides(null, null, hasCustomVolume = true)
+        val tone = ShortArray(4800) { (sin(2 * PI * 440 * it / 48_000) * 16000).toInt().toShort() }
+        // Feed one buffer for smoothing to settle, then verify dry signal is audible.
+        process(proc, tone)
+        val settled = process(proc, tone)
+        val peak = settled.maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("Dry audio should remain audible when custom volume curve is active (peak=$peak)", peak > 8000)
+    }
 }

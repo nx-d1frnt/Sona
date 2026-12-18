@@ -400,4 +400,22 @@
     <string name="transition_unmute_track">Unmute track</string>
     <string name="tempo_preserve_pitch">Preserve pitch (Key Lock)</string>
     <string name="bpm_ramp_a_to_b">Ramp A→B</string>
+    <string name="action_done">Done</string>
+    <string name="content_desc_playback_progress">Playback progress</string>
+    <string name="tracks_filtered_empty">No matching tracks</string>
+    <string name="snackbar_playing_next">Playing next</string>
+    <string name="snackbar_added_to_queue">Added to queue</string>
+    <string name="snackbar_smart_mix_started">Smart Mix started</string>
+    <string name="snackbar_added_to_playlist">Added to %1$s</string>
+    <string name="menu_go_to_album">Go to album</string>
+    <string name="menu_go_to_artist">Go to artist</string>
+    <string name="automix_picker_title">Automix mode</string>
+    <string name="automix_mode_off_desc">Standard gapless playback without DJ transitions</string>
+    <string name="automix_mode_auto_desc">Automatically chooses the best outro or mid-track mix</string>
+    <string name="automix_mode_outro_desc">Blends tracks smoothly during their outros</string>
+    <string name="automix_mode_mid_desc">Mixes earlier for faster DJ pacing</string>
+    <string name="shuffle_picker_title">Shuffle mode</string>
+    <string name="shuffle_mode_off_desc">Play tracks in original order</string>
+    <string name="shuffle_mode_random_desc">Shuffle queue randomly</string>
+    <string name="shuffle_mode_smart_desc">Orders tracks by BPM, key, and energy for smooth mixes</string>
 </resources>

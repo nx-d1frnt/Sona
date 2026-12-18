@@ -36,16 +36,23 @@ data class ArtworkPalette(
 )
 
 @Composable
-fun rememberArtworkPalette(albumArtUri: Uri?): ArtworkPalette {
+fun rememberArtworkPalette(
+    albumArtUri: Uri?,
+    forceDark: Boolean = false
+): ArtworkPalette {
     val context = LocalContext.current
+    val isSystemDark = LocalIsDarkTheme.current
+    val useArtworkPalette = LocalUseArtworkPalette.current
+    val isDark = forceDark || isSystemDark
 
-    val fallbackPrimary = MaterialTheme.colorScheme.primary
-    val fallbackOnPrimary = MaterialTheme.colorScheme.onPrimary
-    val fallbackPrimaryContainer = MaterialTheme.colorScheme.primaryContainer
-    val fallbackOnPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
-    val fallbackTertiary = MaterialTheme.colorScheme.tertiary
-    val fallbackTertiaryContainer = MaterialTheme.colorScheme.tertiaryContainer
-    val fallbackSurface = MaterialTheme.colorScheme.surfaceContainer
+    val fallbackScheme = if (forceDark && !isSystemDark) DarkColorScheme else MaterialTheme.colorScheme
+    val fallbackPrimary = fallbackScheme.primary
+    val fallbackOnPrimary = fallbackScheme.onPrimary
+    val fallbackPrimaryContainer = fallbackScheme.primaryContainer
+    val fallbackOnPrimaryContainer = fallbackScheme.onPrimaryContainer
+    val fallbackTertiary = fallbackScheme.tertiary
+    val fallbackTertiaryContainer = fallbackScheme.tertiaryContainer
+    val fallbackSurface = fallbackScheme.surfaceContainer
 
     var targetPrimary by remember { mutableStateOf(fallbackPrimary) }
     var targetOnPrimary by remember { mutableStateOf(fallbackOnPrimary) }
@@ -55,8 +62,8 @@ fun rememberArtworkPalette(albumArtUri: Uri?): ArtworkPalette {
     var targetSecondaryContainer by remember { mutableStateOf(fallbackTertiaryContainer) }
     var targetSurface by remember { mutableStateOf(fallbackSurface) }
 
-    LaunchedEffect(albumArtUri) {
-        if (albumArtUri == null) {
+    LaunchedEffect(albumArtUri, isDark, useArtworkPalette) {
+        if (!useArtworkPalette || albumArtUri == null) {
             targetPrimary = fallbackPrimary
             targetOnPrimary = fallbackOnPrimary
             targetPrimaryContainer = fallbackPrimaryContainer
@@ -67,7 +74,7 @@ fun rememberArtworkPalette(albumArtUri: Uri?): ArtworkPalette {
             return@LaunchedEffect
         }
 
-        val scheme = extractMonetSchemeFromUri(context, albumArtUri)
+        val scheme = extractMonetSchemeFromUri(context, albumArtUri, isDark)
         if (scheme != null) {
             targetPrimary = Color(scheme.primary)
             targetOnPrimary = Color(scheme.onPrimary)
@@ -102,7 +109,8 @@ fun rememberArtworkPalette(albumArtUri: Uri?): ArtworkPalette {
 
 private suspend fun extractMonetSchemeFromUri(
     context: Context,
-    uri: Uri
+    uri: Uri,
+    isDark: Boolean
 ): MonetColorEngine.MonetScheme? = withContext(Dispatchers.IO) {
     try {
         val request = ImageRequest.Builder(context)
@@ -120,7 +128,11 @@ private suspend fun extractMonetSchemeFromUri(
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
 
         val seedArgb = MonetColorEngine.extractSeedColor(pixels)
-        MonetColorEngine.generateDarkExpressiveScheme(seedArgb)
+        if (isDark) {
+            MonetColorEngine.generateDarkExpressiveScheme(seedArgb)
+        } else {
+            MonetColorEngine.generateLightExpressiveScheme(seedArgb)
+        }
     } catch (e: Exception) {
         null
     }

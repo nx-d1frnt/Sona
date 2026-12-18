@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sona.player.ui.theme.LocalExpressiveAnimations
 
 @Composable
 fun ExpressiveTransportControls(
@@ -53,6 +54,7 @@ fun ExpressiveTransportControls(
     onNextClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val expressiveAnimations = LocalExpressiveAnimations.current
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -64,6 +66,7 @@ fun ExpressiveTransportControls(
 
         val prevWeight by animateFloatAsState(
             targetValue = when {
+                !expressiveAnimations -> 1f
                 isPrevPressed -> 1.15f
                 isPlaying -> 1f
                 else -> 0.72f
@@ -75,7 +78,7 @@ fun ExpressiveTransportControls(
             label = "PrevWeight"
         )
         val prevScale by animateFloatAsState(
-            targetValue = if (isPrevPressed) 0.92f else 1f,
+            targetValue = if (expressiveAnimations && isPrevPressed) 0.92f else 1f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
                 stiffness = Spring.StiffnessMedium
@@ -83,12 +86,12 @@ fun ExpressiveTransportControls(
             label = "PrevScale"
         )
         val prevOuterCorner by animateDpAsState(
-            targetValue = if (isPrevPressed) 20.dp else 34.dp,
+            targetValue = if (!expressiveAnimations) 24.dp else if (isPrevPressed) 20.dp else 34.dp,
             animationSpec = spring(stiffness = Spring.StiffnessMedium),
             label = "PrevOuterCorner"
         )
         val prevInnerCorner by animateDpAsState(
-            targetValue = if (isPrevPressed) 26.dp else if (isPlaying) 22.dp else 16.dp,
+            targetValue = if (!expressiveAnimations) 24.dp else if (isPrevPressed) 26.dp else if (isPlaying) 22.dp else 16.dp,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "PrevInnerCorner"
         )
@@ -126,7 +129,7 @@ fun ExpressiveTransportControls(
         val isPlayPressed by playInteraction.collectIsPressedAsState()
 
         val playScale by animateFloatAsState(
-            targetValue = if (isPlayPressed) 0.92f else 1f,
+            targetValue = if (expressiveAnimations && isPlayPressed) 0.92f else 1f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
                 stiffness = Spring.StiffnessMedium
@@ -137,6 +140,7 @@ fun ExpressiveTransportControls(
         // На паузе — широкая капсула (weight 1.9f), при воспроизведении — собранный выразительный сквиркл (weight 1.35f)
         val heroWeight by animateFloatAsState(
             targetValue = when {
+                !expressiveAnimations -> 1.45f
                 isPlayPressed -> 1.45f
                 isPlaying -> 1.35f
                 else -> 1.95f
@@ -151,6 +155,7 @@ fun ExpressiveTransportControls(
         // Морфинг углов: На паузе полностью круглая пилюля (34.dp), при воспроизведении — стильный сквиркл (20.dp)
         val heroCorner by animateDpAsState(
             targetValue = when {
+                !expressiveAnimations -> 24.dp
                 isPlayPressed -> 16.dp
                 isPlaying -> 20.dp
                 else -> 34.dp
@@ -212,6 +217,7 @@ fun ExpressiveTransportControls(
 
         val nextWeight by animateFloatAsState(
             targetValue = when {
+                !expressiveAnimations -> 1f
                 isNextPressed -> 1.15f
                 isPlaying -> 1f
                 else -> 0.72f
@@ -223,7 +229,7 @@ fun ExpressiveTransportControls(
             label = "NextWeight"
         )
         val nextScale by animateFloatAsState(
-            targetValue = if (isNextPressed) 0.92f else 1f,
+            targetValue = if (expressiveAnimations && isNextPressed) 0.92f else 1f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
                 stiffness = Spring.StiffnessMedium
@@ -231,12 +237,12 @@ fun ExpressiveTransportControls(
             label = "NextScale"
         )
         val nextOuterCorner by animateDpAsState(
-            targetValue = if (isNextPressed) 20.dp else 34.dp,
+            targetValue = if (!expressiveAnimations) 24.dp else if (isNextPressed) 20.dp else 34.dp,
             animationSpec = spring(stiffness = Spring.StiffnessMedium),
             label = "NextOuterCorner"
         )
         val nextInnerCorner by animateDpAsState(
-            targetValue = if (isNextPressed) 26.dp else if (isPlaying) 22.dp else 16.dp,
+            targetValue = if (!expressiveAnimations) 24.dp else if (isNextPressed) 26.dp else if (isPlaying) 22.dp else 16.dp,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "NextInnerCorner"
         )

@@ -112,7 +112,16 @@ object MonetColorEngine {
     /**
      * Generates a Dark Material 3 Expressive / TonalSpot Monet scheme from a seed ARGB color.
      */
-    fun generateDarkExpressiveScheme(seedArgb: Int): MonetScheme {
+    fun generateDarkExpressiveScheme(seedArgb: Int): MonetScheme =
+        generateExpressiveScheme(seedArgb, isDark = true)
+
+    /**
+     * Generates a Light Material 3 Expressive / TonalSpot Monet scheme from a seed ARGB color.
+     */
+    fun generateLightExpressiveScheme(seedArgb: Int): MonetScheme =
+        generateExpressiveScheme(seedArgb, isDark = false)
+
+    private fun generateExpressiveScheme(seedArgb: Int, isDark: Boolean): MonetScheme {
         val hct = argbToHct(seedArgb)
         val sourceHue = hct[0]
         val sourceChroma = hct[1]
@@ -133,19 +142,25 @@ object MonetColorEngine {
         // Neutral Variant palette
         val neutralVariantChroma = 8.0
 
+        val accentTone = if (isDark) 80.0 else 40.0
+        val onAccentTone = if (isDark) 20.0 else 100.0
+        val containerTone = if (isDark) 30.0 else 90.0
+        val onContainerTone = if (isDark) 90.0 else 10.0
+        val surfaceTone = if (isDark) 17.0 else 94.0
+
         return MonetScheme(
             seedColorArgb = seedArgb,
-            primary = hctToArgb(primaryHue, primaryChroma, 80.0),
-            onPrimary = hctToArgb(primaryHue, primaryChroma, 20.0),
-            primaryContainer = hctToArgb(primaryHue, primaryChroma, 30.0),
-            onPrimaryContainer = hctToArgb(primaryHue, primaryChroma, 90.0),
-            secondary = hctToArgb(secondaryHue, secondaryChroma, 80.0),
-            onSecondary = hctToArgb(secondaryHue, secondaryChroma, 20.0),
-            secondaryContainer = hctToArgb(secondaryHue, secondaryChroma, 30.0),
-            tertiary = hctToArgb(tertiaryHue, tertiaryChroma, 80.0),
-            onTertiary = hctToArgb(tertiaryHue, tertiaryChroma, 20.0),
-            tertiaryContainer = hctToArgb(tertiaryHue, tertiaryChroma, 30.0),
-            surfaceContainer = hctToArgb(primaryHue, neutralVariantChroma, 17.0)
+            primary = hctToArgb(primaryHue, primaryChroma, accentTone),
+            onPrimary = hctToArgb(primaryHue, primaryChroma, onAccentTone),
+            primaryContainer = hctToArgb(primaryHue, primaryChroma, containerTone),
+            onPrimaryContainer = hctToArgb(primaryHue, primaryChroma, onContainerTone),
+            secondary = hctToArgb(secondaryHue, secondaryChroma, accentTone),
+            onSecondary = hctToArgb(secondaryHue, secondaryChroma, onAccentTone),
+            secondaryContainer = hctToArgb(secondaryHue, secondaryChroma, containerTone),
+            tertiary = hctToArgb(tertiaryHue, tertiaryChroma, accentTone),
+            onTertiary = hctToArgb(tertiaryHue, tertiaryChroma, onAccentTone),
+            tertiaryContainer = hctToArgb(tertiaryHue, tertiaryChroma, containerTone),
+            surfaceContainer = hctToArgb(primaryHue, neutralVariantChroma, surfaceTone)
         )
     }
 

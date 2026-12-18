@@ -28,17 +28,25 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,6 +72,7 @@ import kotlin.math.roundToInt
  * Displays the track queue along with preserved DJ transition connectors between every pair of tracks,
  * updating seamlessly as songs transition from track to track.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AutomixQueueSheet(
     queue: List<Song>,
@@ -80,6 +89,7 @@ fun AutomixQueueSheet(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // Scroll to the active track when the sheet opens
     LaunchedEffect(Unit) {
@@ -89,42 +99,21 @@ fun AutomixQueueSheet(
         }
     }
 
-    Box(
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = palette.surfaceContainerTint,
+        tonalElevation = 12.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.28f)) },
         modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter
     ) {
-        Surface(
-            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            color = palette.surfaceContainerTint,
-            tonalElevation = 12.dp,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.82f)
-                .clickable(enabled = false) {} // Prevent clicks inside sheet from dismissing
+                .navigationBarsPadding()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-            ) {
-                // Drag handle
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.28f))
-                    )
-                }
 
                 // Header Row
                 Row(
@@ -196,14 +185,17 @@ fun AutomixQueueSheet(
                             color = Color.White.copy(alpha = 0.10f),
                             modifier = Modifier
                                 .padding(end = 8.dp)
-                                .size(36.dp)
+                                .size(48.dp)
                         ) {
-                            IconButton(onClick = onSaveAsSmartPlaylist) {
+                            IconButton(
+                                onClick = onSaveAsSmartPlaylist,
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.BookmarkAdd,
                                     contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.smart_mix_save_action),
                                     tint = palette.primaryAccent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -212,14 +204,17 @@ fun AutomixQueueSheet(
                     Surface(
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.10f),
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        IconButton(onClick = onDismiss) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.action_close_queue),
                                 tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -247,22 +242,62 @@ fun AutomixQueueSheet(
                             val isPlayed = index < currentIndex
                             val analysis = automixState.analyzedTracks[track.id]
                                 ?: if (isCurrent) automixState.currentAnalysis else null
-                            QueueTrackRow(
-                                index = index,
-                                song = track,
-                                analysis = analysis,
-                                isCurrent = isCurrent,
-                                isPlayed = isPlayed,
-                                isTransitionTarget = automixState.isTransitioning && automixState.transitionTargetSong?.id == track.id,
-                                canMoveUp = index > currentIndex + 1 && !automixState.isTransitioning,
-                                canMoveDown = index > currentIndex && index < queue.lastIndex && !automixState.isTransitioning,
-                                canRemove = index != currentIndex && !automixState.isTransitioning,
-                                palette = palette,
-                                onClick = { onTrackClick(index) },
-                                onMoveUp = { onMoveTrack(index, index - 1) },
-                                onMoveDown = { onMoveTrack(index, index + 1) },
-                                onRemove = { onRemoveTrack(index) }
-                            )
+                            val canRemove = index != currentIndex && !automixState.isTransitioning
+                            val rowContent: @Composable () -> Unit = {
+                                QueueTrackRow(
+                                    index = index,
+                                    song = track,
+                                    analysis = analysis,
+                                    isCurrent = isCurrent,
+                                    isPlayed = isPlayed,
+                                    isTransitionTarget = automixState.isTransitioning && automixState.transitionTargetSong?.id == track.id,
+                                    canMoveUp = index > currentIndex + 1 && !automixState.isTransitioning,
+                                    canMoveDown = index > currentIndex && index < queue.lastIndex && !automixState.isTransitioning,
+                                    canRemove = canRemove,
+                                    palette = palette,
+                                    onClick = { onTrackClick(index) },
+                                    onMoveUp = { onMoveTrack(index, index - 1) },
+                                    onMoveDown = { onMoveTrack(index, index + 1) },
+                                    onRemove = { onRemoveTrack(index) }
+                                )
+                            }
+                            if (canRemove) {
+                                val dismissState = rememberSwipeToDismissBoxState(
+                                    confirmValueChange = { value ->
+                                        if (value == SwipeToDismissBoxValue.EndToStart) {
+                                            onRemoveTrack(index)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                )
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    enableDismissFromStartToEnd = false,
+                                    enableDismissFromEndToStart = true,
+                                    backgroundContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(MaterialTheme.colorScheme.errorContainer)
+                                                .padding(horizontal = 20.dp),
+                                            contentAlignment = Alignment.CenterEnd
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.menu_delete),
+                                                tint = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    rowContent()
+                                }
+                            } else {
+                                rowContent()
+                            }
                         } else if (automixState.isEnabled) {
                             val nextSongInQueue = queue[index + 1]
                             val savedTransition = automixState.savedTransitions[SavedTransition.key(track.id, nextSongInQueue.id)]
@@ -284,7 +319,6 @@ fun AutomixQueueSheet(
             }
         }
     }
-}
 
 @Composable
 private fun QueueTrackRow(

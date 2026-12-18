@@ -9,8 +9,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -19,7 +20,11 @@ import com.sona.player.data.repository.ThemeMode
 
 import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
+val LocalIsDarkTheme = compositionLocalOf { true }
+val LocalUseArtworkPalette = compositionLocalOf { true }
+val LocalExpressiveAnimations = compositionLocalOf { true }
+
+internal val DarkColorScheme = darkColorScheme(
     primary = PrimaryExpressive,
     onPrimary = Color(0xFF1E0060),
     primaryContainer = Color(0xFF381E72),
@@ -48,10 +53,10 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF6750A4),
+    primary = Color(0xFF5641C7),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFEADDFF),
-    onPrimaryContainer = Color(0xFF21005D),
+    primaryContainer = Color(0xFFE5DEFF),
+    onPrimaryContainer = Color(0xFF150067),
     secondary = Color(0xFF8B5000),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFFFDCC1),
@@ -79,6 +84,8 @@ private val LightColorScheme = lightColorScheme(
 fun SonaTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
+    useArtworkPalette: Boolean = true,
+    expressiveAnimations: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -100,13 +107,21 @@ fun SonaTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = colorScheme.background.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalIsDarkTheme provides darkTheme,
+        LocalUseArtworkPalette provides useArtworkPalette,
+        LocalExpressiveAnimations provides expressiveAnimations
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

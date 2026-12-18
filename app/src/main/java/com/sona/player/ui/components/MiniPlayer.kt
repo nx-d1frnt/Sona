@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,13 +42,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.sona.player.automix.AutomixTransitionState
 import com.sona.player.data.model.Song
 import com.sona.player.ui.theme.rememberArtworkPalette
+import kotlin.math.abs
 
 @Composable
 fun MiniPlayer(
@@ -58,6 +62,7 @@ fun MiniPlayer(
     onNextClick: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onPreviousClick: (() -> Unit)? = null,
     automixState: AutomixTransitionState? = null
 ) {
     AnimatedVisibility(
@@ -77,6 +82,7 @@ fun MiniPlayer(
             targetSongId = targetSong?.id
         )
 
+        val density = LocalDensity.current
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(
@@ -86,6 +92,35 @@ fun MiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
+                .pointerInput(song.id) {
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var handled = false
+                    val upThreshold = with(density) { 48.dp.toPx() }
+                    val horizThreshold = with(density) { 64.dp.toPx() }
+                    detectDragGestures(
+                        onDragStart = {
+                            totalDx = 0f
+                            totalDy = 0f
+                            handled = false
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDx += dragAmount.x
+                            totalDy += dragAmount.y
+                        },
+                        onDragEnd = {
+                            if (handled) return@detectDragGestures
+                            if (totalDy < -upThreshold && abs(totalDy) > abs(totalDx)) {
+                                handled = true
+                                onClick()
+                            } else if (abs(totalDx) > horizThreshold && abs(totalDx) > abs(totalDy)) {
+                                handled = true
+                                if (totalDx < 0f) onNextClick() else onPreviousClick?.invoke()
+                            }
+                        }
+                    )
+                }
                 .clickable(onClick = onClick)
         ) {
             Column {
@@ -145,7 +180,7 @@ fun MiniPlayer(
                             containerColor = palette.primaryAccent,
                             contentColor = palette.onPrimaryAccent
                         ),
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

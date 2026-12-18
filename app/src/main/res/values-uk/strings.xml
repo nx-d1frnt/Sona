@@ -324,4 +324,22 @@
     <string name="transition_unmute_track">Увімкнути звук треку</string>
     <string name="tempo_preserve_pitch">Зберігати тональність</string>
     <string name="bpm_ramp_a_to_b">Плавний A→B</string>
+    <string name="action_done">Готово</string>
+    <string name="content_desc_playback_progress">Прогрес відтворення</string>
+    <string name="tracks_filtered_empty">Немає відповідних треків</string>
+    <string name="snackbar_playing_next">Наступним у черзі</string>
+    <string name="snackbar_added_to_queue">Додано до черги</string>
+    <string name="snackbar_smart_mix_started">Розумний мікс запущено</string>
+    <string name="snackbar_added_to_playlist">Додано до «%1$s»</string>
+    <string name="menu_go_to_album">Перейти до альбому</string>
+    <string name="menu_go_to_artist">Перейти до виконавця</string>
+    <string name="automix_picker_title">Режим Automix</string>
+    <string name="automix_mode_off_desc">Звичайне відтворення без DJ-переходів</string>
+    <string name="automix_mode_auto_desc">Автоматично обирає найкращий перехід наприкінці або в середині</string>
+    <string name="automix_mode_outro_desc">Плавне зведення треків на аутро</string>
+    <string name="automix_mode_mid_desc">Раніший перехід для динамічного DJ-сету</string>
+    <string name="shuffle_picker_title">Режим перемішування</string>
+    <string name="shuffle_mode_off_desc">Відтворювати треки по порядку</string>
+    <string name="shuffle_mode_random_desc">Випадковий порядок треків</string>
+    <string name="shuffle_mode_smart_desc">Підбирає треки за BPM, тональністю та енергією</string>
 </resources>

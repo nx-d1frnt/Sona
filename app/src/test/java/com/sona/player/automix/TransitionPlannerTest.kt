@@ -440,4 +440,37 @@ class TransitionPlannerTest {
         assertEquals(1.10f, restored.evalOutTempoRatio(0.5f)!!, 0.01f)
         assertEquals(0.95f, restored.evalInTempoRatio(0.5f)!!, 0.01f)
     }
+
+    @Test fun customShapingPreventsShortBeatCutOrDryKillOnLargeBpmGap() {
+        val outgoing = from().copy(bpm = 142f, beatSections = listOf(beats(260_000, 300_000, 142f)))
+        val incoming = to(126f)
+        val curves = CustomTransitionCurves(
+            outVolume = listOf(CurvePoint(0f, 1f), CurvePoint(1f, 0f)),
+            inVolume = listOf(CurvePoint(0f, 0f), CurvePoint(1f, 1f))
+        )
+        val overrideWithCurves = CustomTransitionOverride(
+            fromSongId = outgoing.songId,
+            toSongId = incoming.songId,
+            curves = curves
+        )
+        val planCurves = TransitionPlanner.plan(outgoing, incoming, AutomixMode.AUTO_DJ, override = overrideWithCurves)
+        val destructiveTools = setOf(
+            AutomixTransitionTool.BEAT_CUT,
+            AutomixTransitionTool.DOWNBEAT_DROP_CUT,
+            AutomixTransitionTool.ECHO_OUT,
+            AutomixTransitionTool.VINYL_BRAKE,
+            AutomixTransitionTool.BEAT_ROLL_DROP
+        )
+        assertFalse("Unexpected destructive tool ${planCurves.tool}", planCurves.tool in destructiveTools)
+        assertTrue("durationMs=${planCurves.durationMs} should not be shrunk", planCurves.durationMs >= 4000L)
+
+        val overrideWithTempo = CustomTransitionOverride(
+            fromSongId = outgoing.songId,
+            toSongId = incoming.songId,
+            outgoingSpeedRatio = 126f / 142f
+        )
+        val planTempo = TransitionPlanner.plan(outgoing, incoming, AutomixMode.AUTO_DJ, override = overrideWithTempo)
+        assertFalse("Unexpected destructive tool ${planTempo.tool}", planTempo.tool in destructiveTools)
+        assertTrue("durationMs=${planTempo.durationMs} should not be shrunk", planTempo.durationMs >= 4000L)
+    }
 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sona.player.ui.theme.LocalExpressiveAnimations
 
 enum class ConnectedPosition {
     Single,
@@ -132,13 +133,6 @@ fun ColumnScope.ExpressiveSettingsItem(
     trailing: @Composable (RowScope.() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
-        label = "item_press_scale"
-    )
-
     val shape = connectedShapeFor(position)
 
     Surface(
@@ -146,7 +140,6 @@ fun ColumnScope.ExpressiveSettingsItem(
         color = containerColor,
         modifier = modifier
             .fillMaxWidth()
-            .scale(animatedScale)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -213,13 +206,6 @@ fun ColumnScope.ExpressiveSwitchItem(
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
-        label = "switch_press_scale"
-    )
-
     val shape = connectedShapeFor(position)
 
     Surface(
@@ -227,7 +213,6 @@ fun ColumnScope.ExpressiveSwitchItem(
         color = containerColor,
         modifier = modifier
             .fillMaxWidth()
-            .scale(animatedScale)
             .toggleable(
                 value = checked,
                 interactionSource = interactionSource,
@@ -387,10 +372,11 @@ fun ExpressiveCategoryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val expressiveAnimations = LocalExpressiveAnimations.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.975f else 1f,
+        targetValue = if (expressiveAnimations && isPressed) 0.975f else 1f,
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
         label = "category_card_scale"
     )

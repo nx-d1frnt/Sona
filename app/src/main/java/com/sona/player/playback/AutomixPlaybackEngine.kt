@@ -1595,7 +1595,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         }
 
         // 2. Trigger the DJ Automix (High-Pass Blend -> Bass Swap -> Low-Pass Filter Sweep) when entering the Automix Zone
-        if (positionMs >= mixOutMs - 300L && positionMs < durationMs - 2500L) {
+        if (positionMs >= mixOutMs - 900L && positionMs < durationMs - 2500L) {
             startCrossfadeTransition(nextIndex, nextSong)
         }
     }
@@ -1623,7 +1623,9 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val items = buildMediaItems(playlist)
         inactiveDeck.pause()
         inactiveDeck.volume = 0f
-        inactiveDeck.playbackParameters = PlaybackParameters.DEFAULT
+        val preInTempo = ((customOverride?.curves?.evalInTempoRatio(0f) ?: plan?.incomingTempoRatio ?: customOverride?.incomingSpeedRatio ?: 1f) * userPlaybackSpeed).coerceIn(0.5f, 2.0f)
+        val prePreservePitch = customOverride?.preservePitch ?: userPreservePitch
+        inactiveDeck.playbackParameters = playbackParams(preInTempo, prePreservePitch)
         getEqForDeck(inactiveDeck).resetEq()
         getEqForDeck(inactiveDeck).setCrossfadeGain(0f, immediate = true)
         getEqForDeck(inactiveDeck).setNormalizationGain(plan?.incomingGain ?: LoudnessNormalizer.gain(nextAnalysis), 0L)
@@ -1701,8 +1703,9 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             val crossfadeDurationMs = plan.durationMs
             android.util.Log.i("SonaAutomix", "transition from=${outgoingSong?.id} to=${nextSong.id} mode=$activeMode out=${outgoingDeck.currentPosition} cue=${plan.cueInMs} tool=${plan.tool} heard=${listeningGuard.playedMs} manual=${customDurationMs != null}")
             val selectedTool = plan.tool
-            val outTempoRatio = plan.outgoingTempoRatio
-            val inTempoRatio = plan.incomingTempoRatio
+            val customCurves = customOverride?.curves?.takeIf { !it.isEmpty }
+            val outTempoRatio = customCurves?.evalOutTempoRatio(0f) ?: plan.outgoingTempoRatio
+            val inTempoRatio = customCurves?.evalInTempoRatio(0f) ?: plan.incomingTempoRatio
             val effectivePreservePitch = customOverride?.preservePitch ?: userPreservePitch
             val effectiveOutTempo = (outTempoRatio * userPlaybackSpeed).coerceIn(0.5f, 2.0f)
             val effectiveInTempo = (inTempoRatio * userPlaybackSpeed).coerceIn(0.5f, 2.0f)
@@ -1775,7 +1778,11 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             incomingEq.setCrossfadeGain(0f, immediate = true)
             // Keep one common tempo throughout the overlap. Changing Sonic parameters
             // every animation tick would repeatedly drain/flush the audio pipeline.
-            incomingDeck.playbackParameters = playbackParams(effectiveInTempo, effectivePreservePitch)
+            val expectedInPitch = if (effectivePreservePitch) 1f else effectiveInTempo
+            if (kotlin.math.abs(incomingDeck.playbackParameters.speed - effectiveInTempo) > 0.001f ||
+                kotlin.math.abs(incomingDeck.playbackParameters.pitch - expectedInPitch) > 0.001f) {
+                incomingDeck.playbackParameters = playbackParams(effectiveInTempo, effectivePreservePitch)
+            }
             outgoingDeck.volume = effectiveDeckVolume(true)
             incomingDeck.volume = effectiveDeckVolume(false)
             if (kotlin.math.abs(effectiveOutTempo - userPlaybackSpeed) > 0.001f || kotlin.math.abs(effectiveOutTempo - 1f) > 0.001f || !effectivePreservePitch) {
@@ -1787,12 +1794,12 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 plan.mixOutMs
             } else outgoingDeck.currentPosition
             val preferDownbeat = nextAnalysis != null && MusicalCueSelector.isDownbeat(nextAnalysis, targetCueInMs)
-            val beatStart = if (curAnalysis != null && nextAnalysis != null &&
+            val beatStart = if (customOverride?.mixOutMs == null && curAnalysis != null && nextAnalysis != null &&
                 MusicalCueSelector.isMeasuredBeat(nextAnalysis, targetCueInMs)
             ) MusicalCueSelector.nextBeatForStart(curAnalysis, outgoingDeck.currentPosition,
                 maxOf(plannedMixOut, outgoingDeck.currentPosition + 100L), preferDownbeat) else null
             val scheduledStart = beatStart ?: plannedMixOut
-            val preRollMs = 80L
+            val preRollMs = 140L
             var incomingStarted = false
             if (scheduledStart > outgoingDeck.currentPosition) {
                 val preRollTarget = (scheduledStart - preRollMs).coerceAtLeast(outgoingDeck.currentPosition)
@@ -1804,7 +1811,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 if (scheduledStart - outgoingDeck.currentPosition > 20L) {
                     incomingDeck.play()
                     incomingStarted = true
-                    withTimeoutOrNull(200L) {
+                    withTimeoutOrNull(260L) {
                         while (outgoingDeck.isPlaying && outgoingDeck.currentPosition < scheduledStart) delay(8L)
                     }
                 }
@@ -1815,10 +1822,10 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
             // Progress follows the wall clock, so main-thread jitter and delay() overshoot don't
             // stretch the fade. Time spent waiting on a buffering incoming deck is excluded.
-            val customCurves = customOverride?.curves?.takeIf { !it.isEmpty }
             val hasTempoCurve = customCurves != null && (customCurves.outTempo.isNotEmpty() || customCurves.inTempo.isNotEmpty())
             val stepMs = if (customCurves != null) 25L else 50L
             var hasSwappedActiveDeck = false
+            var loggedOutgoingDrop = false
             var elapsedMs = 0L
             var lastTickMs = android.os.SystemClock.elapsedRealtime()
             var lastTempoUpdateMs = -200L
@@ -1867,8 +1874,15 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 outgoingEq.updateOutgoingEq(t, selectedTool, plan.vocalDuckingActive, vocalDuckAmount = outVocalDuck)
                 incomingEq.updateIncomingEq(t, selectedTool, vocalDuckAmount = inVocalDuck)
                 if (customCurves != null) {
-                    outgoingEq.applyCustomCurveOverrides(customCurves.evalOutBass(t), customCurves.evalOutFilter(t))
-                    incomingEq.applyCustomCurveOverrides(customCurves.evalInBass(t), customCurves.evalInFilter(t))
+                    outgoingEq.applyCustomCurveOverrides(
+                        customCurves.evalOutBass(t),
+                        customCurves.evalOutFilter(t),
+                        hasCustomVolume = customCurves.outVolume.isNotEmpty()
+                    )
+                    incomingEq.applyCustomCurveOverrides(
+                        customCurves.evalInBass(t),
+                        customCurves.evalInFilter(t)
+                    )
                     if (hasTempoCurve && elapsedMs - lastTempoUpdateMs >= 120L) {
                         val targetOut = ((customCurves.evalOutTempoRatio(t) ?: outTempoRatio) * userPlaybackSpeed).coerceIn(0.5f, 2.0f)
                         val targetIn = ((customCurves.evalInTempoRatio(t) ?: inTempoRatio) * userPlaybackSpeed).coerceIn(0.5f, 2.0f)
@@ -1893,6 +1907,12 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 if (outgoingDeck.isPlaying) {
                     outgoingEq.setCrossfadeGain(outGain)
                     outgoingDeck.volume = effectiveDeckVolume(true)
+                } else if (t < 0.5f && !loggedOutgoingDrop) {
+                    loggedOutgoingDrop = true
+                    android.util.Log.w(
+                        "SonaAutomix",
+                        "Outgoing deck stopped early at t=$t state=${outgoingDeck.playbackState} pwr=${outgoingDeck.playWhenReady} err=${outgoingDeck.playerError} pos=${outgoingDeck.currentPosition}/${outgoingDeck.duration} tool=$selectedTool dur=$crossfadeDurationMs"
+                    )
                 }
                 incomingEq.setCrossfadeGain(inGain)
                 incomingDeck.volume = effectiveDeckVolume(false)
