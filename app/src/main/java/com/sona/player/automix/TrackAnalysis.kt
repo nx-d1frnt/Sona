@@ -123,10 +123,20 @@ data class TrackAnalysis(
     val keyIndex: Int = -1,           // 0..11 major tonic (C..B), 12..23 minor tonic; -1 unknown
     val keyConfidence: Float = 0f,
     val keyAnalyzed: Boolean = false,  // Key pass attempted (a null key may still be a valid result)
+    val introKeyIndex: Int = -1,
+    val introKeyConfidence: Float = 0f,
+    val outroKeyIndex: Int = -1,
+    val outroKeyConfidence: Float = 0f,
     val energyAnalysisVersion: Int = TrackEnergyAnalyzer.VERSION,
     val analysisFailed: Boolean = false
 ) {
     val musicalKey: MusicalKey? get() = MusicalKey.fromIndex(keyIndex, keyConfidence)
+    val introMusicalKey: MusicalKey? get() = MusicalKey.fromIndex(introKeyIndex, introKeyConfidence)
+    val outroMusicalKey: MusicalKey? get() = MusicalKey.fromIndex(outroKeyIndex, outroKeyConfidence)
+
+    /** Local key at the mix boundary when confident; otherwise falls back to whole-track key. */
+    fun keyAtMixOut(): MusicalKey? = outroMusicalKey?.takeIf { it.confidence >= 0.45f } ?: musicalKey
+    fun keyAtCueIn(): MusicalKey? = introMusicalKey?.takeIf { it.confidence >= 0.45f } ?: musicalKey
 
     /**
      * Estimated percentage (0..100) of the analyzed track windows containing detected vocal activity,

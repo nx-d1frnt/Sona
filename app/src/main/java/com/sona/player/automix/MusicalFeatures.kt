@@ -7,7 +7,8 @@ data class BeatSection(
     val bpm: Float,
     val confidence: Float,
     val beatsMs: List<Long>,
-    val downbeatPhase: Int = 0
+    val downbeatPhase: Int = 0,
+    val downbeatConfidence: Float = 1f
 ) {
     // Missing onsets must not shift the bar/phrase numbering of subsequent beats.
     private fun beatOrdinal(index: Int): Int =

@@ -64,4 +64,29 @@ class AnalysisPipelineTest {
             assertEquals(listOf(1, 2, 3), consumed)
         }
     }
+
+    @Test fun processStreamUsesProvidedDispatcherForProduceAndConsume() = runBlocking {
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "custom-pipeline-worker").apply { isDaemon = true }
+        }
+        val dispatcher = executor.asCoroutineDispatcher()
+        try {
+            val threadNames = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            AnalysisPipeline.processStream<Int>(
+                produce = { emit ->
+                    threadNames.add(Thread.currentThread().name)
+                    emit(1)
+                },
+                consume = {
+                    threadNames.add(Thread.currentThread().name)
+                },
+                dispatcher = dispatcher
+            )
+            assertEquals(2, threadNames.size)
+            assertTrue("Expected all work on custom-pipeline-worker, got $threadNames",
+                threadNames.all { it.startsWith("custom-pipeline-worker") })
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }

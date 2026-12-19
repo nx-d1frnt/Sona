@@ -138,4 +138,31 @@ class BeatTrackerTest {
         assertEquals(bpm, section.bpm.toDouble(), 3.0)
     }
 
+    @Test fun whiteNoiseDoesNotProduceConfidentBeatGrid() {
+        val rng = java.util.Random(42)
+        val noise = FloatArray(160_000) { ((rng.nextDouble() * 2.0 - 1.0) * 0.3).toFloat() }
+        val section = BeatTracker.analyze(AudioWindow(0L, noise))
+        assertTrue("Expected null or low confidence on white noise, got ${section?.confidence}",
+            section == null || section.confidence < 0.35f)
+    }
+
+    @Test fun dynamicRangeTrackWithQuietIntroAndLoudChorusKeepsHighConfidence() {
+        val bpm = 124.0
+        val seconds = 20
+        val samples = FloatArray(seconds * 16_000)
+        var beat = 0.15
+        while (beat < seconds - 0.15) {
+            val start = (beat * 16_000).roundToInt()
+            val amp = if (beat < 10.0) 0.25 else 1.0
+            for (i in 0 until 800) {
+                samples[start + i] += (sin(2 * PI * 90 * i / 16_000) * exp(-i / 180.0) * amp).toFloat()
+            }
+            beat += 60.0 / bpm
+        }
+        val section = requireNotNull(BeatTracker.analyze(AudioWindow(0L, samples)))
+        assertEquals(bpm, section.bpm.toDouble(), 2.5)
+        assertTrue("confidence=${section.confidence} should stay >= 0.65", section.confidence >= 0.65f)
+        assertTrue("Expected beats in quiet half", section.beatsMs.any { it < 9_000L })
+        assertTrue("Expected beats in loud half", section.beatsMs.any { it > 11_000L })
+    }
 }

@@ -22,7 +22,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_automix_analysis.db"
-        private const val DATABASE_VERSION = 8
+        private const val DATABASE_VERSION = 9
 
         private const val TABLE_NAME = "track_analysis"
         private const val COL_SONG_ID = "song_id"
@@ -46,6 +46,10 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_KEY_INDEX = "key_index"
         private const val COL_KEY_CONFIDENCE = "key_confidence"
         private const val COL_KEY_ANALYZED = "key_analyzed"
+        private const val COL_INTRO_KEY_INDEX = "intro_key_index"
+        private const val COL_INTRO_KEY_CONFIDENCE = "intro_key_confidence"
+        private const val COL_OUTRO_KEY_INDEX = "outro_key_index"
+        private const val COL_OUTRO_KEY_CONFIDENCE = "outro_key_confidence"
         private const val COL_ANALYSIS_FAILED = "analysis_failed"
     }
 
@@ -74,6 +78,10 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 $COL_KEY_INDEX INTEGER NOT NULL DEFAULT -1,
                 $COL_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0,
                 $COL_KEY_ANALYZED INTEGER NOT NULL DEFAULT 0,
+                $COL_INTRO_KEY_INDEX INTEGER NOT NULL DEFAULT -1,
+                $COL_INTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0,
+                $COL_OUTRO_KEY_INDEX INTEGER NOT NULL DEFAULT -1,
+                $COL_OUTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0,
                 $COL_ANALYSIS_FAILED INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
@@ -117,6 +125,13 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 8) {
             // v8: linear-magnitude spectral prominence key detection.
             db.execSQL("UPDATE $TABLE_NAME SET $COL_KEY_ANALYZED = 0, $COL_KEY_INDEX = -1, $COL_KEY_CONFIDENCE = 0")
+        }
+        if (oldVersion < 9) {
+            // v9: optional local intro/outro keys; existing tracks keep working via whole-track fallback.
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_INTRO_KEY_INDEX INTEGER NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_INTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_OUTRO_KEY_INDEX INTEGER NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_OUTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0")
         }
     }
 
@@ -167,6 +182,10 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             val keyIndexCol = it.getColumnIndexOrThrow(COL_KEY_INDEX)
             val keyConfidenceCol = it.getColumnIndexOrThrow(COL_KEY_CONFIDENCE)
             val keyAnalyzedCol = it.getColumnIndexOrThrow(COL_KEY_ANALYZED)
+            val introKeyIndexCol = it.getColumnIndexOrThrow(COL_INTRO_KEY_INDEX)
+            val introKeyConfidenceCol = it.getColumnIndexOrThrow(COL_INTRO_KEY_CONFIDENCE)
+            val outroKeyIndexCol = it.getColumnIndexOrThrow(COL_OUTRO_KEY_INDEX)
+            val outroKeyConfidenceCol = it.getColumnIndexOrThrow(COL_OUTRO_KEY_CONFIDENCE)
             val analysisFailedCol = it.getColumnIndexOrThrow(COL_ANALYSIS_FAILED)
 
             while (it.moveToNext()) {
@@ -197,6 +216,10 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                     keyIndex = it.getInt(keyIndexCol).takeIf { k -> k in 0..23 } ?: -1,
                     keyConfidence = it.getFloat(keyConfidenceCol).takeIf { c -> c.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
                     keyAnalyzed = it.getInt(keyAnalyzedCol) == 1,
+                    introKeyIndex = it.getInt(introKeyIndexCol).takeIf { k -> k in 0..23 } ?: -1,
+                    introKeyConfidence = it.getFloat(introKeyConfidenceCol).takeIf { c -> c.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
+                    outroKeyIndex = it.getInt(outroKeyIndexCol).takeIf { k -> k in 0..23 } ?: -1,
+                    outroKeyConfidence = it.getFloat(outroKeyConfidenceCol).takeIf { c -> c.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
                     analysisFailed = it.getInt(analysisFailedCol) == 1
                 )
                 result[songId] = analysis
@@ -228,6 +251,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                     put("bpm", section.bpm)
                     put("confidence", section.confidence)
                     put("downbeatPhase", section.downbeatPhase)
+                    put("downbeatConfidence", section.downbeatConfidence)
                     put("times", JSONArray(section.beatsMs))
                 })
             }
@@ -268,6 +292,10 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put(COL_KEY_INDEX, analysis.keyIndex)
             put(COL_KEY_CONFIDENCE, if (analysis.keyConfidence.isFinite()) analysis.keyConfidence else 0f)
             put(COL_KEY_ANALYZED, if (analysis.keyAnalyzed) 1 else 0)
+            put(COL_INTRO_KEY_INDEX, analysis.introKeyIndex)
+            put(COL_INTRO_KEY_CONFIDENCE, if (analysis.introKeyConfidence.isFinite()) analysis.introKeyConfidence else 0f)
+            put(COL_OUTRO_KEY_INDEX, analysis.outroKeyIndex)
+            put(COL_OUTRO_KEY_CONFIDENCE, if (analysis.outroKeyConfidence.isFinite()) analysis.outroKeyConfidence else 0f)
             put(COL_ANALYSIS_FAILED, if (analysis.analysisFailed) 1 else 0)
         }
     }
@@ -317,10 +345,13 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 else {
                     val times = obj.optJSONArray("times") ?: JSONArray()
                     val downbeatPhase = obj.optInt("downbeatPhase", 0).coerceIn(0, 3)
+                    val downbeatConfidence = obj.optDouble("downbeatConfidence", 1.0).toFloat()
+                        .takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
                     BeatSection(
                         start, end, bpm, confidence.coerceIn(0f, 1f),
                         (0 until times.length()).map { times.getLong(it) }.filter { it in start..end }.distinct().sorted(),
-                        downbeatPhase
+                        downbeatPhase,
+                        downbeatConfidence
                     )
                 }
             }

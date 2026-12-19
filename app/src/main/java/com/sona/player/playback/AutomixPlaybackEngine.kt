@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -95,22 +96,24 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         if (forceImmediate || now - lastStatePushMs.get() >= 500L) {
             lastStatePushMs.set(now)
             stateThrottleJob.getAndSet(null)?.cancel()
-            val state = _playerState.value
-            _playerState.value = state.copy(automix = state.automix.copy(
-                currentAnalysis = state.currentSong?.let { analysisEngine.getCached(it.id) },
-                nextMatchedAnalysis = playlist.getOrNull(state.currentIndex + 1)?.let { analysisEngine.getCached(it.id) },
-                analyzedTracks = analysisEngine.getAllCached()
-            ))
-        } else if (stateThrottleJob.get()?.isActive != true) {
-            val job = scope.launch {
-                delay(500L)
-                lastStatePushMs.set(android.os.SystemClock.elapsedRealtime())
-                val state = _playerState.value
-                _playerState.value = state.copy(automix = state.automix.copy(
+            _playerState.update { state ->
+                state.copy(automix = state.automix.copy(
                     currentAnalysis = state.currentSong?.let { analysisEngine.getCached(it.id) },
                     nextMatchedAnalysis = playlist.getOrNull(state.currentIndex + 1)?.let { analysisEngine.getCached(it.id) },
                     analyzedTracks = analysisEngine.getAllCached()
                 ))
+            }
+        } else if (stateThrottleJob.get()?.isActive != true) {
+            val job = scope.launch {
+                delay(500L)
+                lastStatePushMs.set(android.os.SystemClock.elapsedRealtime())
+                _playerState.update { state ->
+                    state.copy(automix = state.automix.copy(
+                        currentAnalysis = state.currentSong?.let { analysisEngine.getCached(it.id) },
+                        nextMatchedAnalysis = playlist.getOrNull(state.currentIndex + 1)?.let { analysisEngine.getCached(it.id) },
+                        analyzedTracks = analysisEngine.getAllCached()
+                    ))
+                }
             }
             stateThrottleJob.set(job)
         }

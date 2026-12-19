@@ -3,9 +3,11 @@ package com.sona.player.automix
 import android.content.Context
 import com.sona.player.data.model.Song
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -17,6 +19,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
@@ -77,9 +81,23 @@ class AudioAnalysisEngine(private val context: Context) {
         }
     }
 
-    private companion object {
-        const val VOCAL_DETECTORS = 2
-        val VOCAL_THREADS = maxOf(2, Runtime.getRuntime().availableProcessors() / VOCAL_DETECTORS / 2)
+    internal companion object {
+        private const val VOCAL_DETECTORS = 2
+        private val VOCAL_THREADS = maxOf(2, Runtime.getRuntime().availableProcessors() / VOCAL_DETECTORS / 2)
+        private val threadCounter = AtomicInteger(1)
+        internal val backgroundDispatcher: CoroutineDispatcher = Executors.newCachedThreadPool { runnable ->
+            Thread({
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                } catch (_: Throwable) {
+                    // Unit tests run on JVM without Android Process stub.
+                }
+                runnable.run()
+            }, "sona-analysis-${threadCounter.getAndIncrement()}").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+            }
+        }.asCoroutineDispatcher()
     }
 
     init {
@@ -112,7 +130,7 @@ class AudioAnalysisEngine(private val context: Context) {
         val analysis = codecSemaphore.withPermit {
             memoryCache[song.id]?.takeIf { !force && (it.analysisFailed || (it.isComplete && it.hasCurrentVocalAnalysis)) }?.let { return@withPermit it }
             val existing = if (force) null else memoryCache[song.id]?.takeIf { it.featureAnalysisAttempted }
-            val computed = withContext(Dispatchers.Default) {
+            val computed = withContext(backgroundDispatcher) {
                 // Shared model inference is serialized. Allow for the other in-flight
                 // tracks too; on slower devices a single vocal pass can take ~45s.
                 withTimeoutOrNull(90_000L * maxParallelDecoders) {
@@ -165,7 +183,8 @@ class AudioAnalysisEngine(private val context: Context) {
                         android.util.Log.w("SonaAnalysis", "Failed to enrich vocals", failure)
                     }
                 }
-            }
+            },
+            dispatcher = backgroundDispatcher
         )
 
         var result = existing
@@ -278,7 +297,8 @@ class AudioAnalysisEngine(private val context: Context) {
                     }
                 }
                 vocalMs += android.os.SystemClock.elapsedRealtime() - beforeVocals
-            }
+            },
+            dispatcher = backgroundDispatcher
         )
         android.util.Log.i("SonaAnalysisPerf", "song=${song.id} decodeMs=$decodeMs beatMs=$beatMs keyMs=$keyMs vocalMs=$vocalMs wallMs=${android.os.SystemClock.elapsedRealtime()-startedAt}")
         if (windowCount == 0) {

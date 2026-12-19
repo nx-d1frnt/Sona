@@ -3,6 +3,7 @@ package com.sona.player.ui.main
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sona.player.analysis.LibraryAnalysisState
 import com.sona.player.automix.AutomixMode
 import com.sona.player.automix.AutomixVibe
 import com.sona.player.automix.CustomTransitionOverride
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -65,6 +67,9 @@ enum class MainNavTab {
     PLAYLISTS,
     ARTISTS_ALBUMS
 }
+
+internal fun analysisRefreshKey(state: LibraryAnalysisState): Pair<Boolean, Int> =
+    state.running to if (state.running) state.completed / 25 else state.completed
 
 class MainViewModel(
     private val repository: AudioRepository,
@@ -141,15 +146,20 @@ class MainViewModel(
     private val _trackFilter = MutableStateFlow(LibraryTrackFilter())
     val trackFilter: StateFlow<LibraryTrackFilter> = _trackFilter.asStateFlow()
 
+    private val analysisRefreshTrigger: Flow<Pair<Boolean, Int>> = playerManager.libraryAnalysis
+        .map(::analysisRefreshKey)
+        .distinctUntilChanged()
+
     val availableCamelotKeys: StateFlow<List<String>> = combine(
         activeSongs,
-        playerManager.libraryAnalysis
+        analysisRefreshTrigger
     ) { songs, _ ->
         songs.mapNotNull { playerManager.getCachedAnalysis(it.id)?.musicalKey }
             .distinctBy { it.camelotLabel }
             .sortedWith(compareBy({ it.camelotNumber }, { it.minor }))
             .map { it.camelotLabel }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _selectedTab = MutableStateFlow(MainNavTab.HOME)
     val selectedTab: StateFlow<MainNavTab> = _selectedTab.asStateFlow()
@@ -191,7 +201,7 @@ class MainViewModel(
         _searchQuery,
         _sortOrder,
         _trackFilter,
-        playerManager.libraryAnalysis,
+        analysisRefreshTrigger,
         _isLoading,
         _hasPermission
     ) { args ->
@@ -253,7 +263,8 @@ class MainViewModel(
                 LibraryUiState.Success(sorted)
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState.Loading)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState.Loading)
 
     // Derived smart collections
     val favoriteSongs: StateFlow<List<Song>> = combine(activeSongs, favorites) { songs, favs ->
@@ -286,7 +297,7 @@ class MainViewModel(
 
     val automixVibeSets: StateFlow<Map<AutomixVibe, List<Song>>> = combine(
         activeSongs,
-        playerManager.libraryAnalysis,
+        analysisRefreshTrigger,
         playStats,
         settings,
         automixEffectiveDayFlow
@@ -305,7 +316,8 @@ class MainViewModel(
                 )
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val albums: StateFlow<List<Album>> = combine(activeSongs) { (songs) ->
         UserLibraryRepository.extractAlbums(songs)

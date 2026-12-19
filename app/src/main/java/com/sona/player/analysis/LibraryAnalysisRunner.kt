@@ -1,6 +1,7 @@
 package com.sona.player.analysis
 
 import android.content.Context
+import com.sona.player.automix.AudioAnalysisEngine
 import com.sona.player.data.model.Song
 import com.sona.player.data.repository.AudioRepository
 import com.sona.player.playback.AutomixPlaybackEngine
@@ -47,7 +48,7 @@ class LibraryAnalysisRunner(
         val channel = Channel<Song>(Channel.BUFFERED)
 
         coroutineScope {
-            val producer = launch(Dispatchers.Default) {
+            val producer = launch(AudioAnalysisEngine.backgroundDispatcher) {
                 for (song in pendingSongs) {
                     channel.send(song)
                 }
@@ -55,7 +56,7 @@ class LibraryAnalysisRunner(
             }
 
             val workers = (0 until workerCount).map {
-                launch(Dispatchers.Default) {
+                launch(AudioAnalysisEngine.backgroundDispatcher) {
                     for (song in channel) {
                         ensureActive()
                         while (engine.playerState.value.isPlaying || engine.playerState.value.automix.isTransitioning) {
