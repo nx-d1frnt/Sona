@@ -165,4 +165,15 @@ class BeatTrackerTest {
         assertTrue("Expected beats in quiet half", section.beatsMs.any { it < 9_000L })
         assertTrue("Expected beats in loud half", section.beatsMs.any { it > 11_000L })
     }
+
+    @Test fun selectTrackBpmUsesModerateConfidenceConsensusInsteadOfEnvelopeFallback() {
+        val intro = BeatSection(0L, 24_000L, 127.1f, 0.34f, emptyList())
+        val core = BeatSection(138_480L, 180_480L, 103.0f, 0.50f, emptyList())
+        val outro = BeatSection(250_501L, 288_500L, 128.3f, 0.43f, emptyList())
+        val consensus = requireNotNull(AudioAnalysisEngine.selectTrackBpm(listOf(intro, core, outro), 138_480L))
+        assertEquals(127.7f, consensus, 0.5f)
+
+        val strongCore = BeatSection(138_480L, 180_480L, 126.0f, 0.80f, emptyList())
+        assertEquals(126.0f, AudioAnalysisEngine.selectTrackBpm(listOf(intro, strongCore, outro), 138_480L)!!, 0.01f)
+    }
 }

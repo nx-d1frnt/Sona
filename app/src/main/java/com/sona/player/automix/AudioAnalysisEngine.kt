@@ -84,6 +84,44 @@ class AudioAnalysisEngine(private val context: Context) {
     internal companion object {
         private const val VOCAL_DETECTORS = 2
         private val VOCAL_THREADS = maxOf(2, Runtime.getRuntime().availableProcessors() / VOCAL_DETECTORS / 2)
+
+        internal fun selectTrackBpm(beats: List<BeatSection>, coreStartMs: Long): Float? {
+            val valid = beats.filter { it.confidence >= 0.30f && it.bpm.isFinite() && it.bpm > 0f }
+            if (valid.isEmpty()) return null
+            val high = valid.filter { it.confidence >= 0.65f }
+            high.firstOrNull { it.startMs == coreStartMs }?.let { return it.bpm }
+            val pool = if (high.isNotEmpty()) high else valid
+            fun foldTo(bpm: Float, anchor: Float): Float {
+                val halfDiff = abs(bpm * 0.5f - anchor)
+                val dblDiff = abs(bpm * 2f - anchor)
+                val directDiff = abs(bpm - anchor)
+                return when {
+                    dblDiff < directDiff && bpm * 2f <= 180f -> bpm * 2f
+                    halfDiff < directDiff && bpm * 0.5f >= 70f -> bpm * 0.5f
+                    else -> bpm
+                }
+            }
+            var bestWeight = -1f
+            var bestBpm = pool.first().bpm
+            for (anchorSection in pool) {
+                val anchor = anchorSection.bpm
+                var weightSum = 0f
+                var weightedBpmSum = 0f
+                for (section in pool) {
+                    val folded = foldTo(section.bpm, anchor)
+                    if (abs(folded - anchor) / anchor <= 0.04f) {
+                        val w = section.confidence * if (section.startMs == coreStartMs) 1.15f else 1f
+                        weightSum += w
+                        weightedBpmSum += folded * w
+                    }
+                }
+                if (weightSum > bestWeight) {
+                    bestWeight = weightSum
+                    bestBpm = weightedBpmSum / weightSum
+                }
+            }
+            return bestBpm
+        }
         private val threadCounter = AtomicInteger(1)
         internal val backgroundDispatcher: CoroutineDispatcher = Executors.newCachedThreadPool { runnable ->
             Thread({
@@ -729,24 +767,6 @@ class AudioAnalysisEngine(private val context: Context) {
             durationMs = duration,
             analysisFailed = true
         )
-    }
-
-    private fun selectTrackBpm(beats: List<BeatSection>, coreStartMs: Long): Float? {
-        val confident = beats.filter { it.confidence >= 0.65f && it.bpm.isFinite() && it.bpm > 0f }
-        if (confident.isEmpty()) return null
-        confident.firstOrNull { it.startMs == coreStartMs }?.let { return it.bpm }
-        val anchor = confident.maxByOrNull { it.confidence }?.bpm ?: return null
-        val aligned = confident.map { section ->
-            val halfDiff = abs(section.bpm * 0.5f - anchor)
-            val dblDiff = abs(section.bpm * 2f - anchor)
-            val directDiff = abs(section.bpm - anchor)
-            when {
-                dblDiff < directDiff && section.bpm * 2f <= 180f -> section.bpm * 2f
-                halfDiff < directDiff && section.bpm * 0.5f >= 70f -> section.bpm * 0.5f
-                else -> section.bpm
-            }
-        }
-        return aligned.average().toFloat()
     }
 
     private fun fallbackBpmForId(songId: Long): Float {

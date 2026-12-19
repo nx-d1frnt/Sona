@@ -58,7 +58,7 @@ internal object BeatTracker {
             val c1 = autocorr(lag)
             val c2 = if (lag * 2 <= maxLagExt) autocorr(lag * 2) else c1
             val c4 = if (lag * 4 <= maxLagExt) autocorr(lag * 4) else c2
-            val score = 0.50 * c1 + 0.30 * c2 + 0.20 * c4
+            val score = 0.40 * c1 + 0.32 * c2 + 0.28 * c4
             comb[lag] = score
             val candidateBpm = 6000.0 / lag
             val prior = exp(-0.5 * (ln(candidateBpm / 120.0) / 0.55).pow(2))
