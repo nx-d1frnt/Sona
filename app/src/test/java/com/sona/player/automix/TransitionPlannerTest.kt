@@ -323,6 +323,10 @@ class TransitionPlannerTest {
         val first = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO)
         val second = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO, previousTool = first.tool)
         assertNotEquals(first.tool, second.tool)
+        val saved = AutomixQueueSelector.buildSavedTransition(
+            1, 2, outgoing, incoming, AutomixMode.CLASSIC_OUTRO, previousTool = first.tool
+        )
+        assertEquals(second.tool, saved.transitionTool)
     }
 
     @Test fun beatlessMeasuredVocalClashAllowsUnquantizedEchoOut() {

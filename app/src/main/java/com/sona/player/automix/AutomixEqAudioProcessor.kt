@@ -11,6 +11,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
@@ -88,6 +89,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
     @Volatile private var targetEchoFeed = 1f
     @Volatile private var echoOutActive = false
     private var currentDryMix = 1f
+    private var currentEchoFeed = 1f
     private var currentNormalizationGain = 1f
     private var appliedNormalization: Normalization? = null
     private var normalizationFramesRemaining = 0L
@@ -158,6 +160,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
 
     private var currentBassCut: Float = 0f
     private var currentLpfCutoffHz: Float = 20000f
+    private var currentLpfLogHz: Float = ln(20000f)
     private var currentLpfQ: Float = 0.7071f
     private var currentHpfMix: Float = 0f
     private var currentHpfQ: Float = 0.7071f
@@ -288,6 +291,8 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
     private var loopOffset: Int = 0
     private var loopLength: Int = 0
     private var loopDivisor: Int = 0
+    private var loopExitRemaining: Int = 0
+    private var loopExitTotal: Int = 0
 
     /**
      * Updates the outgoing track's DSP parameters at normalized transition progress [0..1]
@@ -633,6 +638,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
     private fun resetSignalState() {
         currentBassCut = 0f
         currentLpfCutoffHz = 20000f
+        currentLpfLogHz = ln(20000f)
         currentLpfQ = 0.7071f
         currentHpfMix = 0f
         currentHpfQ = 0.7071f
@@ -643,6 +649,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         currentCrossfadeGain = targetCrossfadeGain
         crossfadeSnapRequested = false
         currentDryMix = 1f
+        currentEchoFeed = 1f
         processedFrames = 0L
         limiterGain = 1f
         echoTailPending = false
@@ -668,6 +675,8 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         loopOffset = 0
         loopLength = 0
         loopDivisor = 0
+        loopExitRemaining = 0
+        loopExitTotal = 0
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -702,7 +711,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
             currentVocalDuck < 0.005f && targetVocalDuck < 0.005f &&
             currentCrossfadeGain > 0.999f && targetCrossfadeGain > 0.999f &&
             !brakeActive && !targetBrakeActive &&
-            targetLoopDivisor == 0 && !loopActive &&
+            targetLoopDivisor == 0 && !loopActive && loopExitRemaining == 0 &&
             abs(normalization.gain - 1f) < 0.0001f && abs(currentNormalizationGain - 1f) < 0.0001f &&
             limiterGain > 0.9999f && currentDryMix > 0.9999f && targetDryMix > 0.9999f
         ) {
@@ -728,6 +737,8 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         val echoLpAlpha = (1.0 - exp(-2.0 * PI * 2400.0 / sampleRate)).toFloat()
         val echoHpAlpha = (sampleRate / (sampleRate + 2.0 * PI * 280.0)).toFloat()
         val targetCutoff = targetLpfCutoffHz.coerceIn(80f, 20000f)
+        val targetLogLpf = ln(targetCutoff)
+        val loopXfade = (sampleRate * 0.003f).toInt().coerceAtLeast(32)
         val targetQ = targetLpfQ.coerceIn(0.5f, 3.0f)
         val targetHq = targetHpfQ.coerceIn(0.5f, 3.0f)
 
@@ -755,8 +766,10 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
         val wantLoopDiv = targetLoopDivisor
 
         for (frame in 0 until frameCount) {
+            if (processedFrames == 0L) currentEchoFeed = feedTarget
             currentBassCut += (targetCut - currentBassCut) * smoothAlpha
-            currentLpfCutoffHz += (targetCutoff - currentLpfCutoffHz) * smoothAlpha
+            // Smooth cutoff in log-frequency space so filter sweeps move evenly across octaves.
+            currentLpfLogHz += (targetLogLpf - currentLpfLogHz) * smoothAlpha
             currentLpfQ += (targetQ - currentLpfQ) * smoothAlpha
             currentHpfMix += (targetHpf - currentHpfMix) * smoothAlpha
             currentHpfQ += (targetHq - currentHpfQ) * smoothAlpha
@@ -766,6 +779,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
             currentVocalDuck += (targetDuck - currentVocalDuck) * smoothAlpha
             currentCrossfadeGain += (fadeTarget - currentCrossfadeGain) * smoothAlpha
             currentDryMix += (dryTarget - currentDryMix) * smoothAlpha
+            currentEchoFeed += (feedTarget - currentEchoFeed) * smoothAlpha
             if (normalizationFramesRemaining > 0L) {
                 currentNormalizationGain += normalizationStep
                 normalizationFramesRemaining--
@@ -774,6 +788,7 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
 
             // Recompute biquad coefficients on a fixed sample-index cadence for buffer-boundary determinism.
             if ((processedFrames and 31L) == 0L) {
+                currentLpfCutoffHz = exp(currentLpfLogHz)
                 if (currentLpfCutoffHz >= 19000f) {
                     lpfBiquad.setUnity()
                 } else {
@@ -830,6 +845,8 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
             if (wantLoopDiv > 0 && (!loopActive || wantLoopDiv != loopDivisor)) {
                 val len = (delaySamples / wantLoopDiv).coerceIn(64, brakeFrames / 2)
                 loopActive = true
+                loopExitRemaining = 0
+                loopExitTotal = 0
                 loopDivisor = wantLoopDiv
                 loopLength = len
                 loopStartPos = (brakeWritePos - len) and brakeMask
@@ -837,6 +854,8 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
             } else if (wantLoopDiv == 0 && loopActive) {
                 loopActive = false
                 loopDivisor = 0
+                loopExitTotal = loopXfade.coerceAtMost(loopLength.coerceAtLeast(1))
+                loopExitRemaining = loopExitTotal
             }
 
             val srcL: Float
@@ -851,9 +870,10 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
                 brakeReadPos = (brakeReadPos + currentBrakeRate) % brakeFrames
             } else if (loopActive && loopLength > 0) {
                 val pos = (loopStartPos + loopOffset) and brakeMask
-                if (loopOffset < 32 && loopLength > 64) {
+                val wrapFade = loopXfade.coerceAtMost(loopLength / 2)
+                if (loopOffset < wrapFade && loopLength > wrapFade * 2) {
                     val tailPos = (loopStartPos + loopLength + loopOffset) and brakeMask
-                    val fade = loopOffset / 32f
+                    val fade = loopOffset.toFloat() / wrapFade
                     srcL = brakeBufferL[tailPos] * (1f - fade) + brakeBufferL[pos] * fade
                     srcR = brakeBufferR[tailPos] * (1f - fade) + brakeBufferR[pos] * fade
                 } else {
@@ -861,6 +881,13 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
                     srcR = brakeBufferR[pos]
                 }
                 loopOffset = (loopOffset + 1) % loopLength
+            } else if (loopExitRemaining > 0 && loopLength > 0) {
+                val pos = (loopStartPos + loopOffset) and brakeMask
+                val liveFade = 1f - loopExitRemaining.toFloat() / loopExitTotal
+                srcL = brakeBufferL[pos] * (1f - liveFade) + inL * liveFade
+                srcR = brakeBufferR[pos] * (1f - liveFade) + inR * liveFade
+                loopOffset = (loopOffset + 1) % loopLength
+                loopExitRemaining--
             } else {
                 srcL = inL
                 srcR = inR
@@ -906,11 +933,12 @@ class AutomixEqAudioProcessor : BaseAudioProcessor() {
 
             // Write into cross-stereo ping-pong delay line with filtered feedback
             if (channels == 1) processedR = processedL
-            echoBufferL[echoWritePos] = (processedL * feedTarget + echoHpR * currentEchoFeedback).coerceIn(-1.0f, 1.0f)
-            echoBufferR[echoWritePos] = (processedR * feedTarget + echoHpL * currentEchoFeedback).coerceIn(-1.0f, 1.0f)
+            echoBufferL[echoWritePos] = (processedL * currentEchoFeed + echoHpR * currentEchoFeedback).coerceIn(-1.0f, 1.0f)
+            echoBufferR[echoWritePos] = (processedR * currentEchoFeed + echoHpL * currentEchoFeedback).coerceIn(-1.0f, 1.0f)
             echoWritePos = (echoWritePos + 1) and delayMask
             processedFrames++
         }
+        currentLpfCutoffHz = exp(currentLpfLogHz)
 
         // Consume any trailing odd bytes so DefaultAudioSink never stalls
         if (inputBuffer.hasRemaining()) {

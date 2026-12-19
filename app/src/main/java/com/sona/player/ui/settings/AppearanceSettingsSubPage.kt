@@ -12,11 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,10 +34,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sona.player.R
+import com.sona.player.data.repository.PlayerBackdropStyle
+import com.sona.player.data.repository.PlayerCoverLayout
+import com.sona.player.data.repository.PlayerCoverMotion
+import com.sona.player.data.repository.PlayerProgressStyle
 import com.sona.player.data.repository.ThemeMode
 import com.sona.player.data.repository.UserSettings
 
@@ -45,7 +55,11 @@ fun AppearanceSettingsSubPage(
     onUpdateUseDynamicMonet: (Boolean) -> Unit,
     onUpdateUseArtworkPalette: (Boolean) -> Unit,
     onUpdateShowPlayerDiagnostics: (Boolean) -> Unit,
-    onUpdateExpressiveAnimations: (Boolean) -> Unit
+    onUpdateExpressiveAnimations: (Boolean) -> Unit,
+    onUpdatePlayerCoverLayout: (PlayerCoverLayout) -> Unit = {},
+    onUpdatePlayerCoverMotion: (PlayerCoverMotion) -> Unit = {},
+    onUpdatePlayerBackdropStyle: (PlayerBackdropStyle) -> Unit = {},
+    onUpdatePlayerProgressStyle: (PlayerProgressStyle) -> Unit = {}
 ) {
     val modes = listOf(
         ThemeMode.SYSTEM to (stringResource(R.string.settings_appearance_theme_system) to Icons.Rounded.SettingsBrightness),
@@ -154,14 +168,138 @@ fun AppearanceSettingsSubPage(
         }
 
         ExpressiveSettingsGroup(title = stringResource(R.string.now_playing_title)) {
+            SegmentedSettingsCard(
+                title = stringResource(R.string.settings_player_cover_layout_title),
+                subtitle = stringResource(R.string.settings_player_cover_layout_desc),
+                icon = Icons.Rounded.Album,
+                options = listOf(
+                    PlayerCoverLayout.FULLSCREEN to stringResource(R.string.settings_player_cover_layout_fullscreen),
+                    PlayerCoverLayout.CARD to stringResource(R.string.settings_player_cover_layout_card)
+                ),
+                selected = settings.playerCoverLayout,
+                onSelect = onUpdatePlayerCoverLayout,
+                position = ConnectedPosition.Top
+            )
+
+            SegmentedSettingsCard(
+                title = stringResource(R.string.settings_player_cover_motion_title),
+                subtitle = stringResource(R.string.settings_player_cover_motion_desc),
+                icon = Icons.Rounded.MotionPhotosOn,
+                options = listOf(
+                    PlayerCoverMotion.STATIC to stringResource(R.string.settings_player_cover_motion_static),
+                    PlayerCoverMotion.PROGRESS_PARALLAX to stringResource(R.string.settings_player_cover_motion_parallax),
+                    PlayerCoverMotion.KEN_BURNS to stringResource(R.string.settings_player_cover_motion_ken_burns)
+                ),
+                selected = settings.playerCoverMotion,
+                onSelect = onUpdatePlayerCoverMotion,
+                enabled = settings.playerCoverLayout == PlayerCoverLayout.FULLSCREEN,
+                position = ConnectedPosition.Middle
+            )
+
+            SegmentedSettingsCard(
+                title = stringResource(R.string.settings_player_backdrop_style_title),
+                subtitle = stringResource(R.string.settings_player_backdrop_style_desc),
+                icon = Icons.Rounded.BlurOn,
+                options = listOf(
+                    PlayerBackdropStyle.PROGRESSIVE_BLUR to stringResource(R.string.settings_player_backdrop_style_blur),
+                    PlayerBackdropStyle.GRADIENT to stringResource(R.string.settings_player_backdrop_style_gradient)
+                ),
+                selected = settings.playerBackdropStyle,
+                onSelect = onUpdatePlayerBackdropStyle,
+                position = ConnectedPosition.Middle
+            )
+
+            SegmentedSettingsCard(
+                title = stringResource(R.string.settings_player_progress_style_title),
+                subtitle = stringResource(R.string.settings_player_progress_style_desc),
+                icon = Icons.Rounded.GraphicEq,
+                options = listOf(
+                    PlayerProgressStyle.WAVE to stringResource(R.string.settings_player_progress_style_wave),
+                    PlayerProgressStyle.CLASSIC to stringResource(R.string.settings_player_progress_style_classic)
+                ),
+                selected = settings.playerProgressStyle,
+                onSelect = onUpdatePlayerProgressStyle,
+                position = ConnectedPosition.Middle
+            )
+
             ExpressiveSwitchItem(
                 title = stringResource(R.string.settings_player_diagnostics_title),
                 subtitle = stringResource(R.string.settings_player_diagnostics_desc),
                 icon = Icons.Rounded.BugReport,
                 checked = settings.showPlayerDiagnostics,
                 onCheckedChange = onUpdateShowPlayerDiagnostics,
-                position = ConnectedPosition.Single
+                position = ConnectedPosition.Bottom
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> SegmentedSettingsCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    position: ConnectedPosition,
+    enabled: Boolean = true
+) {
+    Surface(
+        shape = connectedShapeFor(position),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ExpressiveTonalIconBadge(
+                    icon = icon,
+                    contentDescription = null,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.5f)
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                options.forEachIndexed { index, (value, label) ->
+                    SegmentedButton(
+                        selected = selected == value,
+                        onClick = { onSelect(value) },
+                        enabled = enabled,
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size)
+                    ) {
+                        Text(
+                            text = label,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

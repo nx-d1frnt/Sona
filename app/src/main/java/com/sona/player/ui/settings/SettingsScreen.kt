@@ -37,6 +37,10 @@ import androidx.compose.ui.unit.dp
 import com.sona.player.R
 import com.sona.player.analysis.LibraryAnalysisState
 import com.sona.player.data.model.Song
+import com.sona.player.data.repository.PlayerBackdropStyle
+import com.sona.player.data.repository.PlayerCoverLayout
+import com.sona.player.data.repository.PlayerCoverMotion
+import com.sona.player.data.repository.PlayerProgressStyle
 import com.sona.player.data.repository.ThemeMode
 import com.sona.player.data.repository.UserSettings
 import com.sona.player.ui.theme.SonaMotion
@@ -65,6 +69,10 @@ fun SettingsScreen(
     onUpdateUseArtworkPalette: (Boolean) -> Unit,
     onUpdateShowPlayerDiagnostics: (Boolean) -> Unit,
     onUpdateExpressiveAnimations: (Boolean) -> Unit,
+    onUpdatePlayerCoverLayout: (PlayerCoverLayout) -> Unit = {},
+    onUpdatePlayerCoverMotion: (PlayerCoverMotion) -> Unit = {},
+    onUpdatePlayerBackdropStyle: (PlayerBackdropStyle) -> Unit = {},
+    onUpdatePlayerProgressStyle: (PlayerProgressStyle) -> Unit = {},
     onUpdateFetchOnlineLyrics: (Boolean) -> Unit = {},
     onUpdateLyricsWifiOnly: (Boolean) -> Unit = {},
     onResetSettings: () -> Unit,
@@ -207,7 +215,11 @@ fun SettingsScreen(
                                 onUpdateUseDynamicMonet = onUpdateUseDynamicMonet,
                                 onUpdateUseArtworkPalette = onUpdateUseArtworkPalette,
                                 onUpdateShowPlayerDiagnostics = onUpdateShowPlayerDiagnostics,
-                                onUpdateExpressiveAnimations = onUpdateExpressiveAnimations
+                                onUpdateExpressiveAnimations = onUpdateExpressiveAnimations,
+                                onUpdatePlayerCoverLayout = onUpdatePlayerCoverLayout,
+                                onUpdatePlayerCoverMotion = onUpdatePlayerCoverMotion,
+                                onUpdatePlayerBackdropStyle = onUpdatePlayerBackdropStyle,
+                                onUpdatePlayerProgressStyle = onUpdatePlayerProgressStyle
                             )
                         }
                         SettingsDestination.ABOUT -> {

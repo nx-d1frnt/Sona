@@ -87,6 +87,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -119,12 +120,27 @@ import com.sona.player.automix.AutomixMode
 import com.sona.player.automix.AutomixTransitionState
 import com.sona.player.automix.ShuffleMode
 import com.sona.player.data.model.Song
+import com.sona.player.data.repository.PlayerBackdropStyle
+import com.sona.player.data.repository.PlayerCoverLayout
+import com.sona.player.data.repository.PlayerCoverMotion
+import com.sona.player.data.repository.PlayerProgressStyle
 import com.sona.player.lyrics.model.TrackLyrics
 import com.sona.player.lyrics.network.LrclibResponse
+import com.sona.player.ui.theme.ArtworkPalette
 import com.sona.player.ui.theme.LocalExpressiveAnimations
 import com.sona.player.ui.theme.SonaMotion
 import com.sona.player.ui.theme.rememberArtworkPalette
 import kotlin.math.roundToInt
+
+internal fun computeCoverParallaxBias(progress: Float): Float {
+    if (!progress.isFinite()) return -0.85f
+    return -0.85f + 1.70f * progress.coerceIn(0f, 1f)
+}
+
+internal fun computeCoverKenBurnsScale(progress: Float): Float {
+    if (!progress.isFinite()) return 1f
+    return 1f + 0.16f * progress.coerceIn(0f, 1f)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,6 +161,10 @@ fun NowPlayingScreen(
     automixState: AutomixTransitionState = AutomixTransitionState(),
     smartQueueUpdatedAtMs: Long = 0L,
     showDiagnostics: Boolean = false,
+    coverLayout: PlayerCoverLayout = PlayerCoverLayout.FULLSCREEN,
+    coverMotion: PlayerCoverMotion = PlayerCoverMotion.STATIC,
+    backdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.PROGRESSIVE_BLUR,
+    progressStyle: PlayerProgressStyle = PlayerProgressStyle.WAVE,
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
     onMoreClick: () -> Unit = {},
@@ -310,6 +330,12 @@ fun NowPlayingScreen(
     ) {
         NowPlayingBackdrop(
             albumArtUri = song.albumArtUri,
+            palette = palette,
+            coverLayout = coverLayout,
+            coverMotion = coverMotion,
+            backdropStyle = backdropStyle,
+            isLyricsOpen = isLyricsOpen,
+            coverProgress = { if (isUserSeeking >= 0f) isUserSeeking else progressMotion.progress.value },
             lyricsArtScale = lyricsArtScale,
             lyricsBlurRadius = lyricsBlurRadius,
             lyricsScrimAlpha = lyricsScrimAlpha
@@ -354,34 +380,46 @@ fun NowPlayingScreen(
                             )
                         }
                 ) {
-                    if (!isLyricsOpen && !showDiagnostics && isLandscapeExpanded) {
+                    if (!isLyricsOpen && !showDiagnostics && (isLandscapeExpanded || coverLayout == PlayerCoverLayout.CARD)) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
+                                val cardSizeModifier = if (isLandscapeExpanded) {
+                                    Modifier.fillMaxHeight(0.88f).aspectRatio(1f)
+                                } else {
+                                    Modifier.fillMaxWidth(0.88f).aspectRatio(1f)
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(24.dp),
                                     color = palette.primaryContainer,
                                     shadowElevation = 12.dp,
-                                    modifier = Modifier
-                                        .fillMaxHeight(0.88f)
-                                        .aspectRatio(1f)
+                                    modifier = cardSizeModifier
                                 ) {
-                                    if (song.albumArtUri != null) {
-                                        AsyncImage(
-                                            model = song.albumArtUri,
-                                            contentDescription = song.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.MusicNote,
-                                                contentDescription = null,
-                                                tint = palette.onPrimaryContainer,
-                                                modifier = Modifier.size(64.dp)
+                                    Crossfade(
+                                        targetState = song.albumArtUri,
+                                        animationSpec = tween(durationMillis = if (expressiveAnimations) 450 else 200),
+                                        label = "CardCoverCrossfade"
+                                    ) { targetArtUri ->
+                                        if (targetArtUri != null) {
+                                            AsyncImage(
+                                                model = targetArtUri,
+                                                contentDescription = song.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
                                             )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MusicNote,
+                                                    contentDescription = null,
+                                                    tint = palette.onPrimaryContainer,
+                                                    modifier = Modifier.size(64.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -503,6 +541,7 @@ fun NowPlayingScreen(
                         targetPrimaryColor = targetTrack?.let { targetPalette.primaryAccent },
                         bpm = activeTrackAnalysis?.bpm,
                         activeTempoRatio = automixState.activeTempoRatio,
+                        waveEnabled = progressStyle == PlayerProgressStyle.WAVE,
                         contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.content_desc_playback_progress),
                         onValueChange = { fraction ->
                             isUserSeeking = fraction
@@ -633,107 +672,166 @@ fun NowPlayingScreen(
 @Composable
 private fun NowPlayingBackdrop(
     albumArtUri: android.net.Uri?,
+    palette: ArtworkPalette,
+    coverLayout: PlayerCoverLayout,
+    coverMotion: PlayerCoverMotion,
+    backdropStyle: PlayerBackdropStyle,
+    isLyricsOpen: Boolean,
+    coverProgress: () -> Float,
     lyricsArtScale: Float,
     lyricsBlurRadius: androidx.compose.ui.unit.Dp,
     lyricsScrimAlpha: Float
 ) {
     val expressiveAnimations = LocalExpressiveAnimations.current
     val crossfadeDuration = if (expressiveAnimations) 900 else 250
+    val activeMotion = if (isLyricsOpen) PlayerCoverMotion.STATIC else coverMotion
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Четкая полноэкранная обложка с плавным растворением (Crossfade) в пике Automix-перехода
-        Crossfade(
-            targetState = albumArtUri,
-            animationSpec = tween(durationMillis = crossfadeDuration),
-            label = "FullScreenCoverCrossfade"
-        ) { targetArtUri ->
-            if (targetArtUri != null) {
-                AsyncImage(
-                    model = targetArtUri,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+        if (coverLayout == PlayerCoverLayout.CARD) {
+            if (backdropStyle == PlayerBackdropStyle.PROGRESSIVE_BLUR && albumArtUri != null) {
+                Crossfade(
+                    targetState = albumArtUri,
+                    animationSpec = tween(durationMillis = crossfadeDuration),
+                    label = "CardBlurBackdropCrossfade"
+                ) { targetArtUri ->
+                    AsyncImage(
+                        model = targetArtUri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(1.1f)
+                            .blur(40.dp)
+                    )
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .scale(lyricsArtScale)
-                        .then(if (lyricsBlurRadius > 0.dp) Modifier.blur(lyricsBlurRadius) else Modifier)
+                        .background(Color.Black.copy(alpha = 0.55f))
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        modifier = Modifier.size(120.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    palette.primaryContainer,
+                                    palette.surfaceContainerTint,
+                                    Color(0xFF0B0B0F)
+                                )
+                            )
+                        )
+                )
+            }
+        } else {
+            // 1. Четкая полноэкранная обложка с плавным растворением (Crossfade) в пике Automix-перехода
+            Crossfade(
+                targetState = albumArtUri,
+                animationSpec = tween(durationMillis = crossfadeDuration),
+                label = "FullScreenCoverCrossfade"
+            ) { targetArtUri ->
+                if (targetArtUri != null) {
+                    MotionCoverImage(
+                        albumArtUri = targetArtUri,
+                        coverMotion = activeMotion,
+                        coverProgress = coverProgress,
+                        baseScale = lyricsArtScale,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (lyricsBlurRadius > 0.dp) Modifier.blur(lyricsBlurRadius) else Modifier)
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            modifier = Modifier.size(120.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                    }
                 }
             }
-        }
 
-        // 2. Прогрессивный блюр обложки: размытая полноэкранная копия с альфа-маской (BlendMode.DstIn)
-        Crossfade(
-            targetState = albumArtUri,
-            animationSpec = tween(durationMillis = crossfadeDuration),
-            label = "ProgressiveBlurCrossfade"
-        ) { targetArtUri ->
-            if (targetArtUri != null) {
-                AsyncImage(
-                    model = targetArtUri,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(30.dp)
-                        .graphicsLayer(alpha = 0.99f)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.35f to Color.Transparent,
-                                    0.60f to Color.Black.copy(alpha = 0.5f),
-                                    0.85f to Color.Black
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
-                )
+            // 2. Прогрессивный блюр обложки: размытая полноэкранная копия с альфа-маской (BlendMode.DstIn)
+            if (backdropStyle == PlayerBackdropStyle.PROGRESSIVE_BLUR) {
+                Crossfade(
+                    targetState = albumArtUri,
+                    animationSpec = tween(durationMillis = crossfadeDuration),
+                    label = "ProgressiveBlurCrossfade"
+                ) { targetArtUri ->
+                    if (targetArtUri != null) {
+                        MotionCoverImage(
+                            albumArtUri = targetArtUri,
+                            coverMotion = activeMotion,
+                            coverProgress = coverProgress,
+                            baseScale = 1f,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(30.dp)
+                                .graphicsLayer(alpha = 0.99f)
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0.0f to Color.Transparent,
+                                            0.35f to Color.Transparent,
+                                            0.60f to Color.Black.copy(alpha = 0.5f),
+                                            0.85f to Color.Black
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                        )
+                    }
+                }
             }
-        }
 
-        // 3. Мягкое затемнение сверху (чтобы статус-бар и иконка закрытия читались на светлых обложках)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(130.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.5f),
-                            Color.Transparent
+            // 3. Мягкое затемнение сверху (чтобы статус-бар и иконка закрытия читались на светлых обложках)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(130.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.5f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-        )
+            )
 
-        // 4. Плавное градиентное затемнение под элементами управления
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.35f to Color.Transparent,
-                        0.58f to Color.Black.copy(alpha = 0.25f),
-                        0.78f to Color.Black.copy(alpha = 0.65f),
-                        1.0f to Color.Black.copy(alpha = 0.90f)
-                    )
+            // 4. Плавное градиентное затемнение под элементами управления
+            val bottomGradient = if (backdropStyle == PlayerBackdropStyle.GRADIENT) {
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.32f to Color.Transparent,
+                    0.58f to Color.Black.copy(alpha = 0.40f),
+                    0.78f to Color.Black.copy(alpha = 0.78f),
+                    1.0f to Color.Black.copy(alpha = 0.94f)
                 )
-        )
+            } else {
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.35f to Color.Transparent,
+                    0.58f to Color.Black.copy(alpha = 0.25f),
+                    0.78f to Color.Black.copy(alpha = 0.65f),
+                    1.0f to Color.Black.copy(alpha = 0.90f)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(bottomGradient)
+            )
+        }
 
         // 5. Полноэкранный темный ским при открытии текста песни
         if (lyricsScrimAlpha > 0f) {
@@ -744,6 +842,39 @@ private fun NowPlayingBackdrop(
             )
         }
     }
+}
+
+@Composable
+private fun MotionCoverImage(
+    albumArtUri: android.net.Uri,
+    coverMotion: PlayerCoverMotion,
+    coverProgress: () -> Float,
+    baseScale: Float,
+    modifier: Modifier = Modifier
+) {
+    val alignment = when (coverMotion) {
+        PlayerCoverMotion.PROGRESS_PARALLAX -> BiasAlignment(
+            horizontalBias = computeCoverParallaxBias(coverProgress()),
+            verticalBias = 0f
+        )
+        PlayerCoverMotion.STATIC, PlayerCoverMotion.KEN_BURNS -> Alignment.Center
+    }
+    AsyncImage(
+        model = albumArtUri,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        alignment = alignment,
+        modifier = modifier.graphicsLayer {
+            val motionScale = if (coverMotion == PlayerCoverMotion.KEN_BURNS) {
+                computeCoverKenBurnsScale(coverProgress())
+            } else {
+                1f
+            }
+            val totalScale = baseScale * motionScale
+            scaleX = totalScale
+            scaleY = totalScale
+        }
+    )
 }
 
 @Composable

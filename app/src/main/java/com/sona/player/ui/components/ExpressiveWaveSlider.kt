@@ -68,6 +68,7 @@ fun ExpressiveWaveSlider(
     bpm: Float? = null,
     activeTempoRatio: Float = 1.0f,
     animatedProgress: State<Float>? = null,
+    waveEnabled: Boolean = true,
     contentDescription: String = ""
 ) {
     val expressiveAnimations = LocalExpressiveAnimations.current
@@ -93,7 +94,7 @@ fun ExpressiveWaveSlider(
         label = "MixEmphasis"
     )
     val waveAmplitudeRatio by animateFloatAsState(
-        targetValue = if (expressiveAnimations && isPlaying && !isDragging) 1f else 0f,
+        targetValue = if (waveEnabled && expressiveAnimations && isPlaying && !isDragging) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
         label = "WaveAmplitude"
     )
@@ -132,8 +133,8 @@ fun ExpressiveWaveSlider(
         effectiveBpm?.let { (120f / it).coerceIn(0.6f, 2.4f) } ?: 1.6f
     )
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, expressiveAnimations) {
-        if (!isPlaying || !expressiveAnimations) return@LaunchedEffect
+    LaunchedEffect(isPlaying, expressiveAnimations, waveEnabled) {
+        if (!waveEnabled || !isPlaying || !expressiveAnimations) return@LaunchedEffect
         val durationScale = coroutineContext[MotionDurationScale]
         var lastFrame = withFrameNanos { it }
         while (isActive) {

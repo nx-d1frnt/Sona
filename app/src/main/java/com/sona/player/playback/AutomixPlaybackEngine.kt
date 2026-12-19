@@ -1291,7 +1291,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             }
             val customOverride = activeCustomTransitions[key]
             val source = TransitionSource(activeMode, analysisA, analysisB,
-                if (i == currentIndex) listeningGuard.entryPositionMs else 0L, preferences, override = customOverride)
+                if (i == currentIndex) listeningGuard.entryPositionMs else 0L, preferences,
+                previousTool = if (i == currentIndex) lastCompletedTransitionTool else null, override = customOverride)
             if (existing != null && transitionSources[key]?.matches(source) == true) {
                 if (existing.isCompleted != completed) savedTransitions[key] = existing.copy(isCompleted = completed)
             } else {
@@ -1316,7 +1317,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                             isCompleted = p.completed,
                             entryPositionMs = p.source.entryPositionMs,
                             preferences = p.source.preferences,
-                            override = p.source.override
+                            override = p.source.override,
+                            previousTool = p.source.previousTool
                         )
                     }
                 }
@@ -1424,18 +1426,22 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                         moves += QueueMove(from, to, size)
                     })
                     var plannedEntry = entry
+                    var plannedPreviousTool: AutomixTransitionTool? = null
                     val transitions = (cursor until cursor + count).mapNotNull { index ->
                         coroutineContext.ensureActive()
                         val from = analyses[ordered[index].id]
                         val to = analyses[ordered[index + 1].id]
                         if (from == null || to == null) {
                             plannedEntry = 0L
+                            plannedPreviousTool = null
                             null
                         } else {
-                            val source = TransitionSource(mode, from, to, plannedEntry, planningPreferences)
+                            val source = TransitionSource(mode, from, to, plannedEntry, planningPreferences, plannedPreviousTool)
                             val saved = AutomixQueueSelector.buildSavedTransition(from.songId, to.songId, from, to,
-                                mode, entryPositionMs = plannedEntry, preferences = planningPreferences)
+                                mode, entryPositionMs = plannedEntry, preferences = planningPreferences,
+                                previousTool = plannedPreviousTool)
                             plannedEntry = saved.cueInMs
+                            plannedPreviousTool = saved.transitionTool
                             source to saved
                         }
                     }
@@ -1720,8 +1726,10 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                     toAnalysis = nextAnalysis,
                     mode = activeMode,
                     isCompleted = false,
+                    entryPositionMs = entryPos,
                     preferences = planningPrefs,
-                    override = customOverride
+                    override = customOverride,
+                    previousTool = prevTool
                 ).copy(
                     transitionTool = selectedTool,
                     transitionStyle = selectedTool.displayName,
@@ -2126,7 +2134,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         inactiveDeck.playbackParameters = PlaybackParameters.DEFAULT
 
         activeDeck.volume = 1.0f * duckMultiplier
-        activeDeck.playbackParameters = PlaybackParameters.DEFAULT
+        activeDeck.playbackParameters = playbackParams(userPlaybackSpeed, userPreservePitch)
 
         val curIdx = _playerState.value.currentIndex
         val upcomingSong = playlist.getOrNull(curIdx + 1)
@@ -2140,7 +2148,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 transitionFromSongId = null,
                 nextMatchedSong = upcomingSong,
                 nextMatchedAnalysis = upcomingAnalysis,
-                activeTempoRatio = 1.0f
+                activeTempoRatio = userPlaybackSpeed
             )
         )
     }

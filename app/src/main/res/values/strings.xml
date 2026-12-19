@@ -311,6 +311,27 @@
     <string name="settings_about_reset_title">Reset All Settings</string>
     <string name="settings_about_reset_desc">Restore all preferences to factory defaults</string>
 
+    <string name="settings_player_cover_layout_title">Cover layout</string>
+    <string name="settings_player_cover_layout_desc">Choose between full-bleed artwork or a centered card</string>
+    <string name="settings_player_cover_layout_fullscreen">Fullscreen</string>
+    <string name="settings_player_cover_layout_card">Card</string>
+
+    <string name="settings_player_cover_motion_title">Cover motion</string>
+    <string name="settings_player_cover_motion_desc">Applies to fullscreen cover art during playback</string>
+    <string name="settings_player_cover_motion_static">Static</string>
+    <string name="settings_player_cover_motion_parallax">Parallax</string>
+    <string name="settings_player_cover_motion_ken_burns">Ken Burns</string>
+
+    <string name="settings_player_backdrop_style_title">Controls backdrop</string>
+    <string name="settings_player_backdrop_style_desc">Background treatment behind playback controls</string>
+    <string name="settings_player_backdrop_style_blur">Blur</string>
+    <string name="settings_player_backdrop_style_gradient">Gradient</string>
+
+    <string name="settings_player_progress_style_title">Progress bar</string>
+    <string name="settings_player_progress_style_desc">Switch between the expressive wave or a classic bar</string>
+    <string name="settings_player_progress_style_wave">Wave</string>
+    <string name="settings_player_progress_style_classic">Classic</string>
+
     <string name="settings_player_diagnostics_title">Player diagnostics</string>
     <string name="settings_player_diagnostics_desc">Show live playback state, vocal scores, cues, and measured track data in the player.</string>
     <string name="player_diagnostics_title">Track diagnostics</string>

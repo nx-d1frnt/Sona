@@ -345,4 +345,31 @@ class AutomixEqAudioProcessorTest {
         val peak = settled.maxOf { kotlin.math.abs(it.toInt()) }
         assertTrue("Dry audio should remain audible when custom volume curve is active (peak=$peak)", peak > 8000)
     }
+
+    @Test fun lpfReleaseSmoothsLogarithmicallyInsteadOfJumpingPastAudibleBand() {
+        val proc = processor(1)
+        proc.updateOutgoingEq(0.98f, AutomixTransitionTool.VINYL_BRAKE)
+        process(proc, ShortArray(4800) { 0 })
+        proc.releaseEq()
+        // After 1 time constant (~6ms = 288 samples), linear smoothing would already be at ~12.6 kHz,
+        // whereas log smoothing is near sqrt(120 * 20000) ≈ 1.5 kHz, so 6 kHz stays strongly attenuated.
+        val tone6k = ShortArray(480) { (sin(2 * PI * 6000 * it / 48_000) * 16000).toInt().toShort() }
+        val output = process(proc, tone6k)
+        val midRms = kotlin.math.sqrt(output.copyOfRange(240, 340).map { it.toDouble() * it }.average())
+        assertTrue("6 kHz tone should remain attenuated right after LPF release (rms=$midRms)", midRms < 6000.0)
+    }
+
+    @Test fun beatRollExitCrossfadesIntoLiveAudio() {
+        val proc = processor(1)
+        proc.configureEcho(250f)
+        proc.updateOutgoingEq(0.45f, AutomixTransitionTool.BEAT_ROLL_DROP)
+        process(proc, ShortArray(24_000) { 0 })
+        proc.updateOutgoingEq(0.10f, AutomixTransitionTool.BEAT_ROLL_DROP) // disables loop with full dry mix
+        val live = ShortArray(512) { (sin(2 * PI * 2000 * it / 48_000) * 16000).toInt().toShort() }
+        val output = process(proc, live)
+        val headRms = kotlin.math.sqrt(output.copyOfRange(0, 24).map { it.toDouble() * it }.average())
+        val tailRms = kotlin.math.sqrt(output.takeLast(128).map { it.toDouble() * it }.average())
+        assertTrue("Start of loop exit (rms=$headRms) should blend from silence instead of jumping to live", headRms < 2500.0)
+        assertTrue("Signal should settle to live audio after ~3 ms xfade (rms=$tailRms)", tailRms > 6000.0)
+    }
 }

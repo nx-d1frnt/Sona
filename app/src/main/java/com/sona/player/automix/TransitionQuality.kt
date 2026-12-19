@@ -41,9 +41,24 @@ internal object TransitionQualityEvaluator {
                 inStart + (window * plan.incomingTempoRatio).toLong().coerceAtLeast(1L))
             if (outVoice != null && inVoice != null) knownVocals++
             var (outGain, inGain) = TransitionEnvelopes.gains(plan.tool, i.toFloat() / samples, plan.handoffFraction)
-            // Echo and downbeat cut stop feeding fresh outgoing vocals and decay the captured tail.
-            if (plan.tool == AutomixTransitionTool.ECHO_OUT || plan.tool == AutomixTransitionTool.DOWNBEAT_DROP_CUT) {
-                outGain *= 1f - i.toFloat() / samples
+            // Echo and downbeat cut match the DSP dry/echo decay curves instead of feeding fresh vocals.
+            val progress = i.toFloat() / samples
+            if (plan.tool == AutomixTransitionTool.ECHO_OUT) {
+                val dry = (1f - progress / 0.40f).coerceIn(0f, 1f)
+                val echo = when {
+                    progress < 0.20f -> progress / 0.20f * 0.60f
+                    progress < 0.55f -> 0.60f
+                    else -> 0.60f * ((1f - progress) / 0.45f).coerceIn(0f, 1f).let { it * it }
+                }
+                outGain *= (dry + echo).coerceAtMost(1f)
+            } else if (plan.tool == AutomixTransitionTool.DOWNBEAT_DROP_CUT) {
+                val dry = if (progress < 0.35f) 1f else (1f - (progress - 0.35f) / 0.17f).coerceIn(0f, 1f)
+                val echo = when {
+                    progress < 0.25f -> 0f
+                    progress < 0.55f -> 0.50f
+                    else -> 0.50f * ((1f - progress) / 0.45f).coerceIn(0f, 1f).let { it * it }
+                }
+                outGain *= (dry + echo).coerceAtMost(1f)
             }
             var sampleConflict = (outVoice ?: 0.5f) * (inVoice ?: 0.5f) * minOf(outGain, inGain)
             if (plan.vocalDuckingActive && plan.tool != AutomixTransitionTool.ECHO_OUT &&

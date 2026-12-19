@@ -21,6 +21,10 @@ import com.sona.player.data.model.Song
 import com.sona.player.data.model.SortOrder
 import com.sona.player.data.model.TrackAudioDetails
 import com.sona.player.data.repository.AudioRepository
+import com.sona.player.data.repository.PlayerBackdropStyle
+import com.sona.player.data.repository.PlayerCoverLayout
+import com.sona.player.data.repository.PlayerCoverMotion
+import com.sona.player.data.repository.PlayerProgressStyle
 import com.sona.player.data.repository.SettingsRepository
 import com.sona.player.data.repository.ThemeMode
 import com.sona.player.data.repository.UserLibraryRepository
@@ -338,6 +342,10 @@ class MainViewModel(
     fun updateUseDynamicMonet(enabled: Boolean) = settingsRepository.updateUseDynamicMonet(enabled)
     fun updateUseArtworkPalette(enabled: Boolean) = settingsRepository.updateUseArtworkPalette(enabled)
     fun updateShowPlayerDiagnostics(enabled: Boolean) = settingsRepository.updateShowPlayerDiagnostics(enabled)
+    fun updatePlayerCoverLayout(layout: PlayerCoverLayout) = settingsRepository.updatePlayerCoverLayout(layout)
+    fun updatePlayerCoverMotion(motion: PlayerCoverMotion) = settingsRepository.updatePlayerCoverMotion(motion)
+    fun updatePlayerBackdropStyle(style: PlayerBackdropStyle) = settingsRepository.updatePlayerBackdropStyle(style)
+    fun updatePlayerProgressStyle(style: PlayerProgressStyle) = settingsRepository.updatePlayerProgressStyle(style)
 
     fun updateFetchOnlineLyrics(enabled: Boolean) = settingsRepository.updateFetchOnlineLyrics(enabled)
     fun updateLyricsWifiOnly(wifiOnly: Boolean) = settingsRepository.updateLyricsWifiOnly(wifiOnly)

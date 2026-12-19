@@ -235,6 +235,27 @@
     <string name="sona_live_up_next">Далее: %1$s</string>
     <string name="sona_live_queue_end">Последний трек в очереди</string>
 
+    <string name="settings_player_cover_layout_title">Макет обложки</string>
+    <string name="settings_player_cover_layout_desc">Полноэкранная обложка или карточка по центру</string>
+    <string name="settings_player_cover_layout_fullscreen">Полноэкранная</string>
+    <string name="settings_player_cover_layout_card">Карточка</string>
+
+    <string name="settings_player_cover_motion_title">Движение обложки</string>
+    <string name="settings_player_cover_motion_desc">Применяется к полноэкранной обложке при воспроизведении</string>
+    <string name="settings_player_cover_motion_static">Статичная</string>
+    <string name="settings_player_cover_motion_parallax">Параллакс</string>
+    <string name="settings_player_cover_motion_ken_burns">Ken Burns</string>
+
+    <string name="settings_player_backdrop_style_title">Фон под управлением</string>
+    <string name="settings_player_backdrop_style_desc">Оформление фона за кнопками и прогресс-баром</string>
+    <string name="settings_player_backdrop_style_blur">Блюр</string>
+    <string name="settings_player_backdrop_style_gradient">Градиент</string>
+
+    <string name="settings_player_progress_style_title">Шкала прогресса</string>
+    <string name="settings_player_progress_style_desc">Выбор между волновым и классическим ползунком</string>
+    <string name="settings_player_progress_style_wave">Волновая</string>
+    <string name="settings_player_progress_style_classic">Классическая</string>
+
     <string name="settings_player_diagnostics_title">Диагностика плеера</string>
     <string name="settings_player_diagnostics_desc">Показывать состояние воспроизведения, оценки вокала, точки переходов и данные анализа в плеере.</string>
     <string name="player_diagnostics_title">Диагностика трека</string>

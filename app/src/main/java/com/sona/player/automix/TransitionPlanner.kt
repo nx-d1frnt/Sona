@@ -280,7 +280,18 @@ internal object TransitionPlanner {
             for (snapped in (nearbyCues + listOfNotNull(cleanBeat)).distinct()) {
                 val ratios = if (baseline.tool in listOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE, AutomixTransitionTool.DOWNBEAT_DROP_CUT))
                     1f to 1f else MusicalCueSelector.tempoRatiosAt(from, to, baseline.mixOutMs, snapped)
-                candidates += rated(baseline.copy(cueInMs = snapped, outgoingTempoRatio = ratios.first,
+                val maxAvail = minOf(
+                    ((from.durationMs - baseline.mixOutMs) / ratios.first).toLong(),
+                    ((to.durationMs - snapped) / ratios.second).toLong()
+                ).coerceAtLeast(800L)
+                val candDuration = if (!manual && outBeat != null && rhythmSection(to, snapped) != null &&
+                    baseline.tool !in setOf(AutomixTransitionTool.ECHO_OUT, AutomixTransitionTool.VINYL_BRAKE,
+                        AutomixTransitionTool.BEAT_CUT, AutomixTransitionTool.DOWNBEAT_DROP_CUT)
+                ) {
+                    quantizeToEvenBars(baseline.durationMs, outBeat.bpm * ratios.first, 4000L, minOf(16_000L, maxAvail))
+                        .coerceIn(800L, maxAvail)
+                } else baseline.durationMs.coerceIn(800L, maxAvail)
+                candidates += rated(baseline.copy(cueInMs = snapped, durationMs = candDuration, outgoingTempoRatio = ratios.first,
                     incomingTempoRatio = ratios.second, incomingGain = LoudnessNormalizer.transitionGain(to, snapped)))
             }
         }
@@ -298,12 +309,13 @@ internal object TransitionPlanner {
         val scored = candidates.map { it to utility(it) }
         val best = scored.maxByOrNull { it.second }!!
         val margin = if (harshKeyClash && best.first.tool in setOf(AutomixTransitionTool.DOWNBEAT_DROP_CUT, AutomixTransitionTool.ECHO_OUT)) 2f else 6f
-        val chosen = if (best.second > scored.first().second + margin) best.first else original
+        val chosenEntry = if (best.second > scored.first().second + margin) best else scored.first()
+        val chosen = chosenEntry.first
         if (previousTool != null && chosen.tool == previousTool) {
             val runnerUp = scored
                 .filter { it.first.tool != previousTool && (it.first.quality?.scorePercent ?: 0) >= 70 }
                 .maxByOrNull { it.second }
-            if (runnerUp != null && runnerUp.second >= scored.first().second - 3.5f) {
+            if (runnerUp != null && runnerUp.second >= chosenEntry.second - 3.5f) {
                 return runnerUp.first
             }
         }

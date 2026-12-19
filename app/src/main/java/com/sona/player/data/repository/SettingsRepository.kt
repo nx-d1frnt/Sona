@@ -32,6 +32,27 @@ enum class ThemeMode {
     DARK
 }
 
+enum class PlayerCoverLayout {
+    FULLSCREEN,
+    CARD
+}
+
+enum class PlayerCoverMotion {
+    STATIC,
+    PROGRESS_PARALLAX,
+    KEN_BURNS
+}
+
+enum class PlayerBackdropStyle {
+    PROGRESSIVE_BLUR,
+    GRADIENT
+}
+
+enum class PlayerProgressStyle {
+    WAVE,
+    CLASSIC
+}
+
 data class UserSettings(
     // Automix settings
     val transitionDurationSeconds: Int = 8,
@@ -56,6 +77,10 @@ data class UserSettings(
     val useArtworkPalette: Boolean = true,
     val showPlayerDiagnostics: Boolean = false,
     val expressiveAnimations: Boolean = true,
+    val playerCoverLayout: PlayerCoverLayout = PlayerCoverLayout.FULLSCREEN,
+    val playerCoverMotion: PlayerCoverMotion = PlayerCoverMotion.STATIC,
+    val playerBackdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.PROGRESSIVE_BLUR,
+    val playerProgressStyle: PlayerProgressStyle = PlayerProgressStyle.WAVE,
 
     // Lyrics settings
     val fetchOnlineLyrics: Boolean = true,
@@ -86,6 +111,10 @@ class SettingsRepository(private val context: Context) {
         val USE_ARTWORK_PALETTE = booleanPreferencesKey("appearance_use_artwork_palette")
         val SHOW_PLAYER_DIAGNOSTICS = booleanPreferencesKey("appearance_player_diagnostics")
         val EXPRESSIVE_ANIMATIONS = booleanPreferencesKey("appearance_expressive_animations")
+        val PLAYER_COVER_LAYOUT = stringPreferencesKey("appearance_player_cover_layout")
+        val PLAYER_COVER_MOTION = stringPreferencesKey("appearance_player_cover_motion")
+        val PLAYER_BACKDROP_STYLE = stringPreferencesKey("appearance_player_backdrop_style")
+        val PLAYER_PROGRESS_STYLE = stringPreferencesKey("appearance_player_progress_style")
 
         val FETCH_ONLINE_LYRICS = booleanPreferencesKey("lyrics_fetch_online")
         val LYRICS_WIFI_ONLY = booleanPreferencesKey("lyrics_wifi_only")
@@ -109,12 +138,11 @@ class SettingsRepository(private val context: Context) {
                 defaultSeparators
             }
 
-            val themeModeName = prefs[PreferencesKeys.THEME_MODE] ?: ThemeMode.SYSTEM.name
-            val themeMode = try {
-                ThemeMode.valueOf(themeModeName)
-            } catch (_: Exception) {
-                ThemeMode.SYSTEM
-            }
+            val themeMode = enumOrDefault(prefs[PreferencesKeys.THEME_MODE], ThemeMode.SYSTEM)
+            val playerCoverLayout = enumOrDefault(prefs[PreferencesKeys.PLAYER_COVER_LAYOUT], PlayerCoverLayout.FULLSCREEN)
+            val playerCoverMotion = enumOrDefault(prefs[PreferencesKeys.PLAYER_COVER_MOTION], PlayerCoverMotion.STATIC)
+            val playerBackdropStyle = enumOrDefault(prefs[PreferencesKeys.PLAYER_BACKDROP_STYLE], PlayerBackdropStyle.PROGRESSIVE_BLUR)
+            val playerProgressStyle = enumOrDefault(prefs[PreferencesKeys.PLAYER_PROGRESS_STYLE], PlayerProgressStyle.WAVE)
 
             UserSettings(
                 transitionDurationSeconds = prefs[PreferencesKeys.TRANSITION_DURATION] ?: 8,
@@ -133,6 +161,10 @@ class SettingsRepository(private val context: Context) {
                 useArtworkPalette = prefs[PreferencesKeys.USE_ARTWORK_PALETTE] ?: true,
                 showPlayerDiagnostics = prefs[PreferencesKeys.SHOW_PLAYER_DIAGNOSTICS] ?: false,
                 expressiveAnimations = prefs[PreferencesKeys.EXPRESSIVE_ANIMATIONS] ?: true,
+                playerCoverLayout = playerCoverLayout,
+                playerCoverMotion = playerCoverMotion,
+                playerBackdropStyle = playerBackdropStyle,
+                playerProgressStyle = playerProgressStyle,
                 fetchOnlineLyrics = prefs[PreferencesKeys.FETCH_ONLINE_LYRICS] ?: true,
                 lyricsWifiOnly = prefs[PreferencesKeys.LYRICS_WIFI_ONLY] ?: false
             )
@@ -294,6 +326,47 @@ class SettingsRepository(private val context: Context) {
             context.dataStore.edit { prefs ->
                 prefs[PreferencesKeys.SHOW_PLAYER_DIAGNOSTICS] = enabled
             }
+        }
+    }
+
+    fun updatePlayerCoverLayout(layout: PlayerCoverLayout) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.PLAYER_COVER_LAYOUT] = layout.name
+            }
+        }
+    }
+
+    fun updatePlayerCoverMotion(motion: PlayerCoverMotion) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.PLAYER_COVER_MOTION] = motion.name
+            }
+        }
+    }
+
+    fun updatePlayerBackdropStyle(style: PlayerBackdropStyle) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.PLAYER_BACKDROP_STYLE] = style.name
+            }
+        }
+    }
+
+    fun updatePlayerProgressStyle(style: PlayerProgressStyle) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.PLAYER_PROGRESS_STYLE] = style.name
+            }
+        }
+    }
+
+    private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
+        if (raw == null) return default
+        return try {
+            enumValueOf<T>(raw)
+        } catch (_: Exception) {
+            default
         }
     }
 

@@ -31,7 +31,8 @@ object AutomixQueueSelector {
         entryPositionMs: Long = 0L,
         canSelectCandidate: (Int) -> Boolean = { true },
         preferences: AutomixPreferences = AutomixPreferences(),
-        session: SmartShuffleSession = SmartShuffleSession()
+        session: SmartShuffleSession = SmartShuffleSession(),
+        previousTool: AutomixTransitionTool? = null
     ): MatchResult? {
         if (currentIndex < 0 || currentIndex + 1 >= queue.size) return null
 
@@ -94,7 +95,7 @@ object AutomixQueueSelector {
             .sortedWith(compareByDescending<ScoredCandidate> { it.selectionScore }.thenBy { it.song.id })
             .take(6)
             .map { candidate ->
-                val plan = TransitionPlanner.plan(currentAnalysis, candidate.analysis, mode, entryPositionMs = entryPositionMs, preferences = preferences)
+                val plan = TransitionPlanner.plan(currentAnalysis, candidate.analysis, mode, entryPositionMs = entryPositionMs, preferences = preferences, previousTool = previousTool)
                 val quality = TransitionQualityEvaluator.evaluate(currentAnalysis, candidate.analysis, plan, preferences)
                 val confidence = quality.confidencePercent / 100f
                 val planScore = quality.scorePercent / 100f * (0.65f + confidence * 0.35f)
@@ -119,7 +120,7 @@ object AutomixQueueSelector {
         val chosenAnalysis = chosen?.analysis ?: analysisProvider(chosenSong.id) ?: return null
         val finalScore = chosen?.rawScore ?: computeCompatibilityScore(currentAnalysis, chosenAnalysis, preferences = preferences)
 
-        val plan = TransitionPlanner.plan(currentAnalysis, chosenAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences)
+        val plan = TransitionPlanner.plan(currentAnalysis, chosenAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences, previousTool = previousTool)
 
         return MatchResult(
             candidateIndexInQueue = bestIndex,
@@ -154,7 +155,7 @@ object AutomixQueueSelector {
                 val match = findBestNextTrack(current, analysis, result, index, analysisProvider,
                     mode, entry, canSelectCandidate = { candidate ->
                         result[candidate - 1].id !in lockedNextForSongIds
-                    }, preferences = preferences, session = session)
+                    }, preferences = preferences, session = session, previousTool = previousTool)
                 if (match != null && match.candidateIndexInQueue != index + 1) {
                     val start = match.candidateIndexInQueue
                     var end = start
@@ -360,11 +361,12 @@ object AutomixQueueSelector {
         isCompleted: Boolean = false,
         entryPositionMs: Long = 0L,
         preferences: AutomixPreferences = AutomixPreferences(),
-        override: CustomTransitionOverride? = null
+        override: CustomTransitionOverride? = null,
+        previousTool: AutomixTransitionTool? = null
     ): SavedTransition {
         val rawScore = computeCompatibilityScore(fromAnalysis, toAnalysis, preferences = preferences)
         val scorePct = (rawScore * 100f).roundToInt().coerceIn(0, 100)
-        val plan = TransitionPlanner.plan(fromAnalysis, toAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences, override = override)
+        val plan = TransitionPlanner.plan(fromAnalysis, toAnalysis, mode, entryPositionMs = entryPositionMs, preferences = preferences, previousTool = previousTool, override = override)
         val tool = plan.tool
         val syncPct = ((plan.incomingTempoRatio - 1.0f) * 100f).roundToInt()
 
