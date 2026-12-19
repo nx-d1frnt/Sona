@@ -116,7 +116,7 @@ class SmartQueueQualityTest {
         }, maxLinks = 8)
         val elapsed = (System.nanoTime() - started) / 1_000_000
         println("SMART 10000 tracks, first 8 links: ${elapsed}ms, $reads analysis lookups")
-        assertTrue("Batch must not scan/plan the entire library: $reads", reads <= 8 * 28)
+        assertTrue("Batch must not scan/plan the entire library: $reads", reads <= 8 * 155)
         assertEquals(queue.map { it.id }.sorted(), ordered.map { it.id }.sorted())
         assertEquals(queue[0], ordered[0])
     }
@@ -277,6 +277,37 @@ class SmartQueueQualityTest {
         }
         val match = AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!, queue, 0, { analyses[it] })!!
         assertEquals(36L, match.song.id)
+    }
+
+    @Test fun widerCandidateWindowFindsStrongMatchBeyondPosition25() {
+        val queue = (1L..120L).map { song(it) }
+        val analyses = queue.associate {
+            val bpm = if (it.id == 1L || it.id == 95L) 120f else 170f
+            it.id to analysis(it.id, bpm)
+        }
+        val match = AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!, queue, 0, { analyses[it] })!!
+        assertEquals(95L, match.song.id)
+    }
+
+    @Test fun extendedArtistWindowDefersArtistPlayedFourTracksAgo() {
+        fun songWithArtist(id: Long, artist: String): Song {
+            val s = song(id)
+            Song::class.java.getDeclaredField("artist").apply { isAccessible = true; set(s, artist) }
+            Song::class.java.getDeclaredField("title").apply { isAccessible = true; set(s, "Title $id") }
+            return s
+        }
+        val queue = listOf(
+            songWithArtist(1L, "Artist A"),
+            songWithArtist(2L, "Artist B"),
+            songWithArtist(3L, "Artist C"),
+            songWithArtist(4L, "Artist D"),
+            songWithArtist(5L, "Artist E"),
+            songWithArtist(6L, "Artist A"),
+            songWithArtist(7L, "Artist F")
+        )
+        val analyses = queue.associate { it.id to analysis(it.id) }
+        val match = AutomixQueueSelector.findBestNextTrack(queue[4], analyses[5L]!!, queue, 4, { analyses[it] })!!
+        assertEquals(7L, match.song.id)
     }
 
 }

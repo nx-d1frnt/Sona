@@ -36,12 +36,17 @@ object AutomixQueueSelector {
     ): MatchResult? {
         if (currentIndex < 0 || currentIndex + 1 >= queue.size) return null
 
-        val recentArtists = HashSet<String>(3)
-        for (i in (currentIndex - 2).coerceAtLeast(0)..currentIndex) {
-            normalizeArtist(queue.getOrNull(i)?.artist)?.let { recentArtists.add(it) }
+        val nearArtists = HashSet<String>(2)
+        for (i in (currentIndex - 2).coerceAtLeast(0) until currentIndex) {
+            normalizeArtist(queue.getOrNull(i)?.artist)?.let { nearArtists.add(it) }
         }
-        val recentAlbums = HashSet<String>(2)
-        for (i in (currentIndex - 1).coerceAtLeast(0)..currentIndex) {
+        val olderArtists = HashSet<String>(3)
+        for (i in (currentIndex - 5).coerceAtLeast(0) until (currentIndex - 2).coerceAtLeast(0)) {
+            normalizeArtist(queue.getOrNull(i)?.artist)?.let { olderArtists.add(it) }
+        }
+        val currentAlbum = normalizeAlbum(currentSong.album)
+        val recentAlbums = HashSet<String>(3)
+        for (i in (currentIndex - 3).coerceAtLeast(0) until currentIndex) {
             normalizeAlbum(queue.getOrNull(i)?.album)?.let { recentAlbums.add(it) }
         }
         val recentRecordings = (maxOf(0, currentIndex - 7)..currentIndex)
@@ -58,16 +63,23 @@ object AutomixQueueSelector {
         )
 
         val candidates = ArrayList<ScoredCandidate>()
-        // Inspect up to 25 upcoming candidates: 15 nearest + 10 stratified across the remaining tail.
+        // Inspect up to 150 upcoming candidates: 30 nearest + 120 stratified with deterministic jitter.
         val remainingCount = queue.size - 1 - currentIndex
-        val candidateIndices = if (remainingCount <= 25) {
+        val candidateIndices = if (remainingCount <= MAX_CANDIDATES) {
             ((currentIndex + 1) until queue.size).toList()
         } else {
-            val nearEnd = currentIndex + 15
+            val nearEnd = currentIndex + NEAR_CANDIDATES
             val tailStart = nearEnd + 1
-            val tailCount = (queue.size - 1) - tailStart + 1
-            val tailSample = (0 until 10).map { k ->
-                tailStart + ((k.toLong() * tailCount) / 10L).toInt().coerceAtMost(tailCount - 1)
+            val tailCount = queue.size - tailStart
+            val sampleCount = MAX_CANDIDATES - NEAR_CANDIDATES
+            val baseSeed = currentSong.id * 31L + currentIndex * 17L + session.seed
+            val tailSample = (0 until sampleCount).map { k ->
+                val stratumStart = (k.toLong() * tailCount) / sampleCount
+                val stratumEnd = ((k + 1).toLong() * tailCount) / sampleCount
+                val width = (stratumEnd - stratumStart).coerceAtLeast(1L)
+                val h = (baseSeed + k * 0x9e3779b9L).let { (it xor (it ushr 32)).toInt() }
+                val offset = Math.floorMod(h, width.toInt())
+                (tailStart + stratumStart + offset).toInt().coerceAtMost(queue.lastIndex)
             }.distinct()
             ((currentIndex + 1)..nearEnd).toList() + tailSample
         }
@@ -79,12 +91,17 @@ object AutomixQueueSelector {
             val rawScore = computeCompatibilityScore(currentAnalysis, candidateAnalysis, currentBpm, preferences)
             val candidateArtist = normalizeArtist(candidate.artist)
             val artistPenalty = when {
-                candidateArtist != null && candidateArtist == currentArtist -> 0.14f
-                candidateArtist != null && candidateArtist in recentArtists -> 0.07f
+                candidateArtist != null && candidateArtist == currentArtist -> 0.18f
+                candidateArtist != null && candidateArtist in nearArtists -> 0.10f
+                candidateArtist != null && candidateArtist in olderArtists -> 0.05f
                 else -> 0f
             }
             val candidateAlbum = normalizeAlbum(candidate.album)
-            val albumPenalty = if (candidateAlbum != null && candidateAlbum in recentAlbums) 0.06f else 0f
+            val albumPenalty = when {
+                candidateAlbum != null && candidateAlbum == currentAlbum -> 0.08f
+                candidateAlbum != null && candidateAlbum in recentAlbums -> 0.04f
+                else -> 0f
+            }
             val recentPenalty = if (candidate.id in session.recentlyPlayedIds) 0.12f else 0f
             val duplicatePenalty = if (recordingKey(candidate) in recentRecordings) 0.25f else 0f
             val selectionScore = rawScore * 0.4f - artistPenalty - albumPenalty - recentPenalty - duplicatePenalty
@@ -141,12 +158,13 @@ object AutomixQueueSelector {
         maxLinks: Int = Int.MAX_VALUE,
         onMove: (fromIndex: Int, toIndex: Int, count: Int) -> Unit = { _, _, _ -> },
         preferences: AutomixPreferences = AutomixPreferences(),
-        session: SmartShuffleSession = SmartShuffleSession()
+        session: SmartShuffleSession = SmartShuffleSession(),
+        initialPreviousTool: AutomixTransitionTool? = null
     ): List<Song> {
         if (currentIndex !in queue.indices || maxLinks <= 0) return queue
         val result = queue.toMutableList()
         var entry = entryPositionMs
-        var previousTool: AutomixTransitionTool? = null
+        var previousTool: AutomixTransitionTool? = initialPreviousTool
         val endExclusive = (currentIndex.toLong() + maxLinks).coerceAtMost(result.lastIndex.toLong()).toInt()
         for (index in currentIndex until endExclusive) {
             val current = result[index]
@@ -237,6 +255,8 @@ object AutomixQueueSelector {
         return bestInsideBpm ?: bestNearBpm ?: track.bpm
     }
 
+    private const val MAX_CANDIDATES = 150
+    private const val NEAR_CANDIDATES = 30
     private const val TEMPO_WEIGHT = 0.58f
     private const val ENERGY_WEIGHT = 0.24f
     private const val KEY_WEIGHT = 0.18f

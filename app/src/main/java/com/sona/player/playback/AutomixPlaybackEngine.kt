@@ -1397,6 +1397,9 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             val entry = if (cursor == currentIndex) actualEntry else previous?.let {
                 savedTransitions[SavedTransition.key(it.id, current.id)]?.cueInMs
             } ?: 0L
+            val startPreviousTool = if (cursor == currentIndex) lastCompletedTransitionTool else previous?.let {
+                savedTransitions[SavedTransition.key(it.id, current.id)]?.transitionTool
+            }
             val count = minOf(if (cursor == currentIndex) 1 else 8,
                 endExclusive - cursor, snapshot.lastIndex - cursor)
             var reusedEntry = entry
@@ -1425,11 +1428,12 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                     val ordered = AutomixQueueSelector.buildSmartQueue(snapshot, cursor, {
                         coroutineContext.ensureActive()
                         analyses[it]
-                    }, locks, mode, entry, maxLinks = count, preferences = planningPreferences, session = session, onMove = { from, to, size ->
+                    }, locks, mode, entry, maxLinks = count, preferences = planningPreferences, session = session,
+                        initialPreviousTool = startPreviousTool, onMove = { from, to, size ->
                         moves += QueueMove(from, to, size)
                     })
                     var plannedEntry = entry
-                    var plannedPreviousTool: AutomixTransitionTool? = null
+                    var plannedPreviousTool = startPreviousTool
                     val transitions = (cursor until cursor + count).mapNotNull { index ->
                         coroutineContext.ensureActive()
                         val from = analyses[ordered[index].id]
