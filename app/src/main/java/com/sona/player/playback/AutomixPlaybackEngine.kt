@@ -15,7 +15,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import com.sona.player.automix.AutomixPreferences
 import com.sona.player.automix.CustomTransitionOverride
@@ -131,29 +130,31 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         .setUsage(C.USAGE_MEDIA)
         .build()
 
+    // Shared single-AudioTrack mixer summing both decks sample-accurately
+    private val audioMixer = SingleAudioTrackMixer()
+    private val channelA = audioMixer.createChannel("A")
+    private val channelB = audioMixer.createChannel("B")
+
     // Dedicated real-time Biquad DJ EQ processors for each deck
     private val eqProcessorA = AutomixEqAudioProcessor()
     private val eqProcessorB = AutomixEqAudioProcessor()
 
-    // Two ExoPlayer decks with custom EQ AudioProcessor and unified AudioFocus management
-    private val deckA: ExoPlayer = buildDeckWithEq(context, eqProcessorA)
-    private val deckB: ExoPlayer = buildDeckWithEq(context, eqProcessorB)
+    // Two ExoPlayer decks decoding into the shared mixer with custom EQ AudioProcessors
+    private val deckA: ExoPlayer = buildDeckWithEq(context, eqProcessorA, channelA)
+    private val deckB: ExoPlayer = buildDeckWithEq(context, eqProcessorB, channelB)
 
     @OptIn(UnstableApi::class)
-    private fun buildDeckWithEq(context: Context, eqProcessor: AutomixEqAudioProcessor): ExoPlayer {
+    private fun buildDeckWithEq(
+        context: Context,
+        eqProcessor: AutomixEqAudioProcessor,
+        channel: SingleAudioTrackMixer.DeckChannel
+    ): ExoPlayer {
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(eqProcessor))
-                    .setEnableFloatOutput(enableFloatOutput)
-                    // Sonic changes tempo while keeping pitch at 1.0.
-                    .setEnableAudioTrackPlaybackParams(false)
-                    .build()
-            }
+            ): AudioSink = MixerDeckAudioSink(channel, eqProcessor, audioMixer)
         }
         return ExoPlayer.Builder(context, renderersFactory)
             .setAudioAttributes(media3AudioAttrs, false)
@@ -163,6 +164,10 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
     private fun getEqForDeck(deck: ExoPlayer): AutomixEqAudioProcessor {
         return if (deck === deckA) eqProcessorA else eqProcessorB
+    }
+
+    private fun getChannelForDeck(deck: ExoPlayer): SingleAudioTrackMixer.DeckChannel {
+        return if (deck === deckA) channelA else channelB
     }
 
     private fun applyTrackNormalization(deck: ExoPlayer, songId: Long?, immediate: Boolean = false) {
@@ -701,6 +706,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         cancelTempoGlide()
         listeningGuard.enter(0L)
         }
+        channelA.clearStartGate()
+        channelB.clearStartGate()
         activeDeck.pause()
         inactiveDeck.pause()
     }
@@ -1803,8 +1810,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             if (kotlin.math.abs(effectiveOutTempo - userPlaybackSpeed) > 0.001f || kotlin.math.abs(effectiveOutTempo - 1f) > 0.001f || !effectivePreservePitch) {
                 outgoingDeck.playbackParameters = playbackParams(effectiveOutTempo, effectivePreservePitch)
             }
-            // Start near a measured outgoing beat, rather than on an arbitrary 200ms UI tick.
-            // This is source-time alignment; Android's two AudioTracks are not sample-clock locked.
+            // Start on an exact mixer output frame aligned to a measured outgoing beat.
+            // Both decks sum into the single AudioTrack sample clock, eliminating dual-track drift.
             val plannedMixOut = if (customDurationMs == null) {
                 plan.mixOutMs
             } else outgoingDeck.currentPosition
@@ -1814,24 +1821,19 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             ) MusicalCueSelector.nextBeatForStart(curAnalysis, outgoingDeck.currentPosition,
                 maxOf(plannedMixOut, outgoingDeck.currentPosition + 100L), preferDownbeat) else null
             val scheduledStart = beatStart ?: plannedMixOut
-            val preRollMs = 140L
-            var incomingStarted = false
-            if (scheduledStart > outgoingDeck.currentPosition) {
-                val preRollTarget = (scheduledStart - preRollMs).coerceAtLeast(outgoingDeck.currentPosition)
-                if (preRollTarget > outgoingDeck.currentPosition) {
-                    withTimeoutOrNull(2400L) {
-                        while (outgoingDeck.isPlaying && outgoingDeck.currentPosition < preRollTarget) delay(8L)
-                    }
+            val incomingChannel = getChannelForDeck(incomingDeck)
+            val remainingSourceMs = scheduledStart - outgoingDeck.currentPosition
+            if (remainingSourceMs > 0L) {
+                val remainingWallMs = (remainingSourceMs / effectiveOutTempo.coerceAtLeast(0.5f)).toLong().coerceAtMost(2400L)
+                val targetFrame = audioMixer.currentFrame +
+                    (remainingWallMs * SingleAudioTrackMixer.SAMPLE_RATE / 1000L)
+                incomingChannel.armStartAtFrame(targetFrame)
+                incomingDeck.play()
+                withTimeoutOrNull(remainingWallMs + 300L) {
+                    while (outgoingDeck.isPlaying && !incomingChannel.isGateOpen()) delay(10L)
                 }
-                if (scheduledStart - outgoingDeck.currentPosition > 20L) {
-                    incomingDeck.play()
-                    incomingStarted = true
-                    withTimeoutOrNull(260L) {
-                        while (outgoingDeck.isPlaying && outgoingDeck.currentPosition < scheduledStart) delay(8L)
-                    }
-                }
-            }
-            if (!incomingStarted) {
+            } else {
+                incomingChannel.clearStartGate()
                 incomingDeck.play()
             }
 
@@ -2117,6 +2119,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val targetIndex = activeTransitionTargetIndex
         val targetSong = playlist.getOrNull(targetIndex) ?: return
         val outgoing = if (incoming === deckA) deckB else deckA
+        channelA.clearStartGate()
+        channelB.clearStartGate()
         crossfadeJob?.cancel()
         crossfadeJob = null
         finishCrossfade(incoming, outgoing, targetIndex, targetSong, immediateTempoReset = true)
@@ -2131,6 +2135,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         activeTransitionTargetIndex = -1
         transitionIncomingDeck = null
 
+        channelA.clearStartGate()
+        channelB.clearStartGate()
         eqProcessorA.resetEq()
         eqProcessorB.resetEq()
 
