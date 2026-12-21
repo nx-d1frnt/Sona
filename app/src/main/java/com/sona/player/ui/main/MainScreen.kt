@@ -1,7 +1,11 @@
 package com.sona.player.ui.main
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -82,6 +86,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -128,6 +133,7 @@ fun MainScreen(
     val artistAlbumViewTarget by viewModel.artistAlbumViewTarget.collectAsState()
 
     val analysis by viewModel.libraryAnalysis.collectAsState()
+    val analyzedTrackCount by viewModel.analyzedTrackCount.collectAsState()
     val canAnalyze by viewModel.canAnalyze.collectAsState()
 
     val favorites by viewModel.favorites.collectAsState()
@@ -198,7 +204,8 @@ fun MainScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            if (!settingsOpen) {
+            val useHomeHeader = selectedTab == MainNavTab.HOME && uiState is LibraryUiState.Success
+            if (!settingsOpen && !useHomeHeader) {
                 TopAppBar(
                     title = {
                         Text(
@@ -418,6 +425,7 @@ fun MainScreen(
                                 onPlaySong = { viewModel.playSong(it) },
                                 onPlayAll = { songs, shuffle -> viewModel.playAll(songs, shuffle) },
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
+                                onOpenNowPlaying = { isNowPlayingExpanded = true },
                                 onQuickAutomix = { viewModel.playQuickAutomix() },
                                 onOpenTrackOptions = { viewModel.openTrackOptions(it) },
                                 onOpenAlbum = { album ->
@@ -428,7 +436,31 @@ fun MainScreen(
                                     viewModel.openArtistDetail(artist)
                                     viewModel.selectTab(MainNavTab.ARTISTS_ALBUMS)
                                 },
-                                onNavigateToTab = { viewModel.selectTab(it) }
+                                onNavigateToTab = { viewModel.selectTab(it) },
+                                onSeeAllRecentlyAdded = {
+                                    viewModel.setSortOrder(SortOrder.DATE_ADDED_DESC)
+                                    viewModel.selectTab(MainNavTab.TRACKS)
+                                },
+                                onSeeAllMostPlayed = {
+                                    viewModel.openMostPlayedView()
+                                    viewModel.selectTab(MainNavTab.PLAYLISTS)
+                                },
+                                onOpenSettings = { settingsOpen = true },
+                                analysisState = analysis,
+                                analyzedTrackCount = analyzedTrackCount,
+                                showAnalysisBanner = !settings.dismissedAnalysisBanner,
+                                onStartAnalysis = {
+                                    forceAnalysis = false
+                                    if (Build.VERSION.SDK_INT >= 33 &&
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        viewModel.startLibraryAnalysis(false)
+                                    }
+                                },
+                                onCancelAnalysis = { viewModel.cancelLibraryAnalysis() },
+                                onDismissAnalysisBanner = { viewModel.updateDismissedAnalysisBanner(true) }
                             )
                         }
                     }
@@ -1026,12 +1058,37 @@ private fun LibraryStateNotice(
     ) {
         when (state) {
             is LibraryUiState.PermissionRequired -> {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(64.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = stringResource(R.string.permission_required_message),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(bottom = 16.dp)
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
                     )
+                    Text(
+                        text = stringResource(R.string.permission_required_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Button(onClick = onRequestPermission) {
                         Text(stringResource(R.string.permission_grant_button))
                     }

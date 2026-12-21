@@ -174,7 +174,8 @@ class UserLibraryRepository(private val context: Context) {
                         Artist(
                             name = artistName,
                             songCount = artistSongs.size,
-                            albumCount = albumCount
+                            albumCount = albumCount,
+                            albumArtUri = artistSongs.firstOrNull { it.albumArtUri != null }?.albumArtUri
                         )
                     }
                     .sortedBy { it.name.lowercase() }
@@ -200,7 +201,8 @@ class UserLibraryRepository(private val context: Context) {
                 Artist(
                     name = artistName,
                     songCount = artistSongs.size,
-                    albumCount = albumCount
+                    albumCount = albumCount,
+                    albumArtUri = artistSongs.firstOrNull { it.albumArtUri != null }?.albumArtUri
                 )
             }.sortedBy { it.name.lowercase() }
         }

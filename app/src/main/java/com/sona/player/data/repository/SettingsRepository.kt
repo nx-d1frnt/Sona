@@ -84,7 +84,10 @@ data class UserSettings(
 
     // Lyrics settings
     val fetchOnlineLyrics: Boolean = true,
-    val lyricsWifiOnly: Boolean = false
+    val lyricsWifiOnly: Boolean = false,
+
+    // Onboarding
+    val dismissedAnalysisBanner: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -118,6 +121,8 @@ class SettingsRepository(private val context: Context) {
 
         val FETCH_ONLINE_LYRICS = booleanPreferencesKey("lyrics_fetch_online")
         val LYRICS_WIFI_ONLY = booleanPreferencesKey("lyrics_wifi_only")
+
+        val DISMISSED_ANALYSIS_BANNER = booleanPreferencesKey("home_dismissed_analysis_banner")
     }
 
     private val defaultSeparators = listOf(", ", " & ", " feat. ", " ft. ", " / ", "; ")
@@ -166,7 +171,8 @@ class SettingsRepository(private val context: Context) {
                 playerBackdropStyle = playerBackdropStyle,
                 playerProgressStyle = playerProgressStyle,
                 fetchOnlineLyrics = prefs[PreferencesKeys.FETCH_ONLINE_LYRICS] ?: true,
-                lyricsWifiOnly = prefs[PreferencesKeys.LYRICS_WIFI_ONLY] ?: false
+                lyricsWifiOnly = prefs[PreferencesKeys.LYRICS_WIFI_ONLY] ?: false,
+                dismissedAnalysisBanner = prefs[PreferencesKeys.DISMISSED_ANALYSIS_BANNER] ?: false
             )
         }
 
@@ -382,6 +388,14 @@ class SettingsRepository(private val context: Context) {
         scope.launch {
             context.dataStore.edit { prefs ->
                 prefs[PreferencesKeys.LYRICS_WIFI_ONLY] = wifiOnly
+            }
+        }
+    }
+
+    fun updateDismissedAnalysisBanner(dismissed: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.DISMISSED_ANALYSIS_BANNER] = dismissed
             }
         }
     }

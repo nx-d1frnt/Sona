@@ -363,4 +363,7 @@
     <string name="shuffle_mode_off_desc">Воспроизводить треки по порядку</string>
     <string name="shuffle_mode_random_desc">Случайный порядок треков</string>
     <string name="shuffle_mode_smart_desc">Подбирает треки по BPM, тональности и энергии</string>
+    <string name="permission_required_subtitle">Sona нужен доступ к аудиофайлам для локального воспроизведения и анализа DJ-переходов на устройстве.</string>
+    <string name="home_analysis_card_title">Включите переходы Automix</string>
+    <string name="home_analysis_card_desc">Анализируйте библиотеку на устройстве для подбора BPM, тональности и вокала (%1$d/%2$d готово).</string>
 </resources>

@@ -161,6 +161,14 @@ class MainViewModel(
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val analyzedTrackCount: StateFlow<Int> = combine(
+        activeSongs,
+        analysisRefreshTrigger
+    ) { songs, _ ->
+        songs.count { playerManager.getCachedAnalysis(it.id) != null }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     private val _selectedTab = MutableStateFlow(MainNavTab.HOME)
     val selectedTab: StateFlow<MainNavTab> = _selectedTab.asStateFlow()
 
@@ -345,6 +353,7 @@ class MainViewModel(
     fun updateAvoidVocalClash(enabled: Boolean) = settingsRepository.updateAvoidVocalClash(enabled)
     fun updateEnergyMatching(enabled: Boolean) = settingsRepository.updateEnergyMatching(enabled)
     fun updateAutoAnalyzeOnChargingIdle(enabled: Boolean) = settingsRepository.updateAutoAnalyzeOnChargingIdle(enabled)
+    fun updateDismissedAnalysisBanner(dismissed: Boolean) = settingsRepository.updateDismissedAnalysisBanner(dismissed)
     fun toggleFolderBlacklist(folderPath: String, blacklisted: Boolean) = settingsRepository.setFolderBlacklisted(folderPath, blacklisted)
     fun updateArtistSeparators(separators: List<String>) = settingsRepository.updateArtistSeparators(separators)
     fun updateGaplessPlayback(enabled: Boolean) = settingsRepository.updateGaplessPlayback(enabled)

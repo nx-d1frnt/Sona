@@ -28,12 +28,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.AssistChip
@@ -47,7 +49,9 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.sona.player.R
+import com.sona.player.analysis.LibraryAnalysisState
 import com.sona.player.data.model.Album
 import com.sona.player.data.model.Artist
 import com.sona.player.data.model.Song
@@ -88,11 +93,21 @@ fun HomeScreen(
     onPlaySong: (Song) -> Unit,
     onPlayAll: (List<Song>, Boolean) -> Unit,
     onTogglePlayPause: () -> Unit,
+    onOpenNowPlaying: () -> Unit,
     onQuickAutomix: () -> Unit,
     onOpenTrackOptions: (Song) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onOpenArtist: (Artist) -> Unit,
     onNavigateToTab: (MainNavTab) -> Unit,
+    onSeeAllRecentlyAdded: () -> Unit,
+    onSeeAllMostPlayed: () -> Unit,
+    onOpenSettings: () -> Unit,
+    analysisState: LibraryAnalysisState = LibraryAnalysisState(),
+    analyzedTrackCount: Int = 0,
+    showAnalysisBanner: Boolean = false,
+    onStartAnalysis: () -> Unit = {},
+    onCancelAnalysis: () -> Unit = {},
+    onDismissAnalysisBanner: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -116,27 +131,36 @@ fun HomeScreen(
             .padding(bottom = 24.dp)
     ) {
         // 1. Greeting & Quick Navigation Header
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(greeting),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            if (allSongs.isNotEmpty()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(
-                        R.string.home_stats_summary,
-                        allSongs.size,
-                        albums.size,
-                        artists.size
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = stringResource(greeting),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (allSongs.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.home_stats_summary,
+                            allSongs.size,
+                            albums.size,
+                            artists.size
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.action_settings)
                 )
             }
         }
@@ -241,7 +265,9 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .clickable { onPlaySong(heroSong) }
+                    .clickable {
+                        if (currentSong?.id == heroSong.id) onOpenNowPlaying() else onPlaySong(heroSong)
+                    }
             ) {
                 Row(
                     modifier = Modifier
@@ -327,11 +353,26 @@ fun HomeScreen(
             }
         }
 
+        // 3b. Dismissible Automix Analysis Card / Live Progress
+        val showAnalysisCard = analysisState.running ||
+            (showAnalysisBanner && allSongs.isNotEmpty() && analyzedTrackCount < allSongs.size)
+        if (showAnalysisCard) {
+            Spacer(modifier = Modifier.height(12.dp))
+            HomeAnalysisCard(
+                analysisState = analysisState,
+                analyzedTrackCount = analyzedTrackCount,
+                totalTrackCount = allSongs.size,
+                onStartAnalysis = onStartAnalysis,
+                onCancelAnalysis = onCancelAnalysis,
+                onDismiss = onDismissAnalysisBanner
+            )
+        }
+
         // 4. Recently Added Tracks Horizontal Carousel
         if (recentlyAddedSongs.isNotEmpty()) {
             HomeSectionHeader(
                 title = stringResource(R.string.smart_playlist_recently_added),
-                onSeeAllClick = { onNavigateToTab(MainNavTab.TRACKS) }
+                onSeeAllClick = onSeeAllRecentlyAdded
             )
 
             LazyRow(
@@ -393,7 +434,7 @@ fun HomeScreen(
         if (mostPlayedSongs.isNotEmpty()) {
             HomeSectionHeader(
                 title = stringResource(R.string.smart_playlist_most_played),
-                onSeeAllClick = { onNavigateToTab(MainNavTab.PLAYLISTS) }
+                onSeeAllClick = onSeeAllMostPlayed
             )
 
             LazyRow(
@@ -407,6 +448,118 @@ fun HomeScreen(
                         onClick = { onPlaySong(song) },
                         onOptionsClick = { onOpenTrackOptions(song) }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAnalysisCard(
+    analysisState: LibraryAnalysisState,
+    analyzedTrackCount: Int,
+    totalTrackCount: Int,
+    onStartAnalysis: () -> Unit,
+    onCancelAnalysis: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (analysisState.running) {
+                            if (analysisState.waitingForPlayback) {
+                                stringResource(R.string.analysis_waiting_for_playback)
+                            } else {
+                                stringResource(R.string.analysis_in_progress, analysisState.title)
+                            }
+                        } else {
+                            stringResource(R.string.home_analysis_card_title)
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (analysisState.running) {
+                            stringResource(R.string.analysis_progress_count, analysisState.completed, analysisState.total)
+                        } else {
+                            stringResource(R.string.home_analysis_card_desc, analyzedTrackCount, totalTrackCount)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!analysisState.running) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (analysisState.running) {
+                val progress = if (analysisState.total > 0) {
+                    analysisState.completed.toFloat() / analysisState.total.toFloat()
+                } else 0f
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    TextButton(onClick = onCancelAnalysis) {
+                        Text(stringResource(R.string.analysis_stop))
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FilledTonalButton(onClick = onStartAnalysis) {
+                        Text(stringResource(R.string.analysis_start))
+                    }
                 }
             }
         }
@@ -635,13 +788,22 @@ private fun ArtistAvatarItem(
             color = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier.size(68.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Person,
+            if (artist.albumArtUri != null) {
+                AsyncImage(
+                    model = artist.albumArtUri,
                     contentDescription = artist.name,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(32.dp)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = artist.name,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
         }
 

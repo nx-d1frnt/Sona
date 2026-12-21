@@ -3,10 +3,13 @@ package com.sona.player
 import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,12 +33,23 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var playerManager: MusicPlayerManager
     private lateinit var viewModel: MainViewModel
+    private var permissionDeniedOnce = false
+
+    private val audioPermission: String
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
+            permissionDeniedOnce = false
             viewModel.onPermissionGranted()
+        } else {
+            permissionDeniedOnce = true
         }
     }
 
@@ -66,7 +80,9 @@ class MainActivity : ComponentActivity() {
             }
         })[MainViewModel::class.java]
 
-        checkAndRequestStoragePermission()
+        if (ContextCompat.checkSelfPermission(this, audioPermission) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.onPermissionGranted()
+        }
 
         setContent {
             val settings by viewModel.settings.collectAsState()
@@ -109,17 +125,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun checkAndRequestStoragePermission() {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-
-        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+    override fun onResume() {
+        super.onResume()
+        if (permissionDeniedOnce &&
+            ContextCompat.checkSelfPermission(this, audioPermission) == PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionDeniedOnce = false
             viewModel.onPermissionGranted()
+        }
+    }
+
+    private fun checkAndRequestStoragePermission() {
+        if (ContextCompat.checkSelfPermission(this, audioPermission) == PackageManager.PERMISSION_GRANTED) {
+            permissionDeniedOnce = false
+            viewModel.onPermissionGranted()
+        } else if (permissionDeniedOnce && !shouldShowRequestPermissionRationale(audioPermission)) {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null)
+                )
+            )
         } else {
-            permissionLauncher.launch(permission)
+            permissionLauncher.launch(audioPermission)
         }
     }
 

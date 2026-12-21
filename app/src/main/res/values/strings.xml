@@ -439,4 +439,7 @@
     <string name="shuffle_mode_off_desc">Play tracks in original order</string>
     <string name="shuffle_mode_random_desc">Shuffle queue randomly</string>
     <string name="shuffle_mode_smart_desc">Orders tracks by BPM, key, and energy for smooth mixes</string>
+    <string name="permission_required_subtitle">Sona needs access to your audio files to play local music and run on-device DJ transition analysis.</string>
+    <string name="home_analysis_card_title">Unlock Automix transitions</string>
+    <string name="home_analysis_card_desc">Analyze your library on-device for BPM, key, and vocal-aware mixes (%1$d/%2$d ready).</string>
 </resources>
