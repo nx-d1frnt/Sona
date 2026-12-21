@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -84,7 +85,7 @@ sealed interface PlaylistViewTarget {
     data class Favorites(val songs: List<Song>) : PlaylistViewTarget
     data class RecentlyAdded(val songs: List<Song>) : PlaylistViewTarget
     data class MostPlayed(val songs: List<Song>) : PlaylistViewTarget
-    data class AutomixSet(val vibe: AutomixVibe, val songs: List<Song>) : PlaylistViewTarget
+    data class AutomixSet(val vibe: AutomixVibe, val songs: List<Song>, val isLoading: Boolean = false) : PlaylistViewTarget
     data class Custom(
         val playlist: Playlist,
         val songs: List<Song>,
@@ -100,6 +101,7 @@ fun PlaylistsTabScreen(
     recentlyAddedSongs: List<Song>,
     mostPlayedSongs: List<Song>,
     automixSets: Map<AutomixVibe, List<Song>> = emptyMap(),
+    generatingAutomixVibes: Set<AutomixVibe> = emptySet(),
     currentPlayingSongId: Long?,
     isPlaying: Boolean,
     onOpenFavorites: () -> Unit,
@@ -152,6 +154,7 @@ fun PlaylistsTabScreen(
                 recentlyAddedCount = recentlyAddedSongs.size,
                 mostPlayedCount = mostPlayedSongs.size,
                 automixSets = automixSets,
+                generatingAutomixVibes = generatingAutomixVibes,
                 onOpenFavorites = onOpenFavorites,
                 onOpenRecentlyAdded = onOpenRecentlyAdded,
                 onOpenMostPlayed = onOpenMostPlayed,
@@ -322,6 +325,7 @@ fun PlaylistsTabScreen(
                 onPlaySong = { song -> onPlaySong(song, targetView.songs) },
                 onTrackOptionsClick = onTrackOptionsClick,
                 isSmart = true,
+                isLoading = targetView.isLoading,
                 onSaveAsPlaylist = { onSaveAutomixSetAsPlaylist(vibe, targetView.songs) },
                 onRefreshMix = { onRefreshAutomixSet(vibe) }
             )
@@ -337,6 +341,7 @@ private fun PlaylistsRootView(
     recentlyAddedCount: Int,
     mostPlayedCount: Int,
     automixSets: Map<AutomixVibe, List<Song>> = emptyMap(),
+    generatingAutomixVibes: Set<AutomixVibe> = emptySet(),
     onOpenFavorites: () -> Unit,
     onOpenRecentlyAdded: () -> Unit,
     onOpenMostPlayed: () -> Unit,
@@ -425,6 +430,7 @@ private fun PlaylistsRootView(
             Spacer(modifier = Modifier.height(10.dp))
             AutomixSetsCarousel(
                 automixSets = automixSets,
+                generatingAutomixVibes = generatingAutomixVibes,
                 onOpenAutomixSet = onOpenAutomixSet,
                 onPlayAutomixSet = onPlayAutomixSet
             )
@@ -656,6 +662,7 @@ private fun PlaylistDetailView(
     onTrackOptionsClick: (Song) -> Unit,
     onRemoveTrack: ((Song) -> Unit)? = null,
     isSmart: Boolean = false,
+    isLoading: Boolean = false,
     onSaveAsPlaylist: (() -> Unit)? = null,
     onRefreshMix: (() -> Unit)? = null,
     rulesSummary: String? = null,
@@ -830,11 +837,15 @@ private fun PlaylistDetailView(
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = stringResource(R.string.playlist_is_empty),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (isLoading) {
+                    CircularProgressIndicator()
+                } else {
+                    Text(
+                        text = stringResource(R.string.playlist_is_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -946,6 +957,7 @@ private fun PlaylistDetailView(
 @Composable
 private fun AutomixSetsCarousel(
     automixSets: Map<AutomixVibe, List<Song>>,
+    generatingAutomixVibes: Set<AutomixVibe> = emptySet(),
     onOpenAutomixSet: (AutomixVibe) -> Unit,
     onPlayAutomixSet: (AutomixVibe) -> Unit
 ) {
@@ -959,6 +971,7 @@ private fun AutomixSetsCarousel(
             AutomixSetCard(
                 vibe = vibe,
                 trackCount = songs.size,
+                isGenerating = vibe in generatingAutomixVibes,
                 onClick = { onOpenAutomixSet(vibe) },
                 onPlay = { onPlayAutomixSet(vibe) }
             )
@@ -970,6 +983,7 @@ private fun AutomixSetsCarousel(
 private fun AutomixSetCard(
     vibe: AutomixVibe,
     trackCount: Int,
+    isGenerating: Boolean = false,
     onClick: () -> Unit,
     onPlay: () -> Unit
 ) {
@@ -1092,13 +1106,23 @@ private fun AutomixSetCard(
                         shape = RoundedCornerShape(8.dp),
                         color = Color.White.copy(alpha = 0.12f)
                     ) {
-                        Text(
-                            text = stringResource(R.string.playlist_tracks_count, trackCount),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.90f),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+                        if (isGenerating && trackCount == 0) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                                    .size(12.dp),
+                                strokeWidth = 1.5.dp,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.playlist_tracks_count, trackCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
                     Surface(

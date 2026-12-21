@@ -64,6 +64,7 @@ object SmartMixGenerator {
 
     const val DEFAULT_TARGET_TRACKS = 50
     private const val MIN_RECOMMENDED_MATCHES = 15
+    private const val MAX_SCORED_CANDIDATES = 200
 
     fun currentDayEpoch(): Long {
         return try {
@@ -240,15 +241,16 @@ object SmartMixGenerator {
         vibe: AutomixVibe? = null
     ): List<Song> {
         val resultSongs = mutableListOf<Song>()
-        val resultAnalyses = mutableListOf<TrackAnalysis>()
+        val resultPrecomputed = mutableListOf<AutomixQueueSelector.PrecomputedTrack>()
 
+        val anchorPrecomputed = AutomixQueueSelector.precomputeTrack(anchor.second)
         resultSongs.add(anchor.first)
-        resultAnalyses.add(anchor.second)
+        resultPrecomputed.add(anchorPrecomputed)
 
         val remaining = pool.filter { it.first.id != anchor.first.id }.map { (song, analysis) ->
             Candidate(
                 song = song,
-                analysis = analysis,
+                precomputed = AutomixQueueSelector.precomputeTrack(analysis),
                 artist = AutomixQueueSelector.normalizeArtist(song.artist),
                 album = AutomixQueueSelector.normalizeAlbum(song.album),
                 recordingKey = AutomixQueueSelector.recordingKey(song),
@@ -270,8 +272,8 @@ object SmartMixGenerator {
         val targetTotal = min(maxTracks, pool.size).coerceAtLeast(2)
 
         while (remaining.isNotEmpty() && resultSongs.size < maxTracks) {
-            val currentAnalysis = resultAnalyses.last()
-            val currentBpmOut = AutomixQueueSelector.localBpm(currentAnalysis, currentAnalysis.mixOutMs)
+            val currentPrecomputed = resultPrecomputed.last()
+            val currentAnalysis = currentPrecomputed.analysis
             val position = resultSongs.size
 
             val energyTarget = when (vibe) {
@@ -291,10 +293,19 @@ object SmartMixGenerator {
 
             val arcWeight = if (vibe == AutomixVibe.ENERGY_ARC) 0.22f else 0.06f
 
-            val immediateScores = remaining.indices.map { i ->
+            val scoredIndices = if (remaining.size <= MAX_SCORED_CANDIDATES) {
+                IntArray(remaining.size) { it }
+            } else {
+                val offset = abs((currentAnalysis.songId xor (dayEpoch * 31L + position * 17L)).hashCode()) % remaining.size
+                IntArray(MAX_SCORED_CANDIDATES) { k ->
+                    (offset + (k.toLong() * remaining.size / MAX_SCORED_CANDIDATES).toInt()) % remaining.size
+                }
+            }
+
+            val immediateScores = scoredIndices.map { i ->
                 val cand = remaining[i]
                 val compatScore = AutomixQueueSelector.computeCompatibilityScore(
-                    currentAnalysis, cand.analysis, precomputedBpmA = currentBpmOut, preferences = preferences
+                    currentPrecomputed, cand.precomputed, preferences = preferences
                 )
 
                 val artistPenalty = when {
@@ -305,20 +316,19 @@ object SmartMixGenerator {
                 val albumPenalty = if (cand.album != null && cand.album in recentAlbums) 0.06f else 0f
                 val duplicatePenalty = if (cand.recordingKey != null && cand.recordingKey in recentRecordings) 0.25f else 0f
 
-                val arcPenalty = if (energyTarget != null) arcWeight * abs(cand.analysis.energy - energyTarget) else 0f
+                val arcPenalty = if (energyTarget != null) arcWeight * abs(cand.precomputed.analysis.energy - energyTarget) else 0f
 
                 i to (compatScore + cand.playScore - artistPenalty - albumPenalty - duplicatePenalty - arcPenalty + cand.dailyJitter)
             }
 
-            val bestIndex = if (remaining.size > 2) {
+            val bestIndex = if (scoredIndices.size > 2) {
                 immediateScores.sortedByDescending { it.second }.take(6).maxByOrNull { (idx, baseScore) ->
-                    val candAnalysis = remaining[idx].analysis
-                    val candBpmOut = AutomixQueueSelector.localBpm(candAnalysis, candAnalysis.mixOutMs)
+                    val candPrecomputed = remaining[idx].precomputed
                     var maxFollowUp = 0f
-                    for (j in remaining.indices) {
+                    for (j in scoredIndices) {
                         if (j == idx) continue
                         val s = AutomixQueueSelector.computeCompatibilityScore(
-                            candAnalysis, remaining[j].analysis, precomputedBpmA = candBpmOut, preferences = preferences
+                            candPrecomputed, remaining[j].precomputed, preferences = preferences
                         )
                         if (s > maxFollowUp) maxFollowUp = s
                     }
@@ -331,7 +341,7 @@ object SmartMixGenerator {
             if (bestIndex >= 0) {
                 val chosen = remaining.removeAt(bestIndex)
                 resultSongs.add(chosen.song)
-                resultAnalyses.add(chosen.analysis)
+                resultPrecomputed.add(chosen.precomputed)
                 currentArtist = chosen.artist
                 chosen.artist?.let {
                     if (recentArtists.size >= 3) recentArtists.removeFirst()
@@ -355,7 +365,7 @@ object SmartMixGenerator {
 
     private class Candidate(
         val song: Song,
-        val analysis: TrackAnalysis,
+        val precomputed: AutomixQueueSelector.PrecomputedTrack,
         val artist: String?,
         val album: String?,
         val recordingKey: String?,

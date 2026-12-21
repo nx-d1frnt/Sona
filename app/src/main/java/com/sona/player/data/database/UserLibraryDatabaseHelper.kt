@@ -18,7 +18,7 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_user_library.db"
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 7
 
         // Favorites table
         private const val TABLE_FAVORITES = "favorites"
@@ -61,6 +61,12 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_STAT_SONG_ID = "song_id"
         private const val COL_STAT_PLAY_COUNT = "play_count"
         private const val COL_STAT_LAST_PLAYED_AT = "last_played_at"
+
+        // Automix vibe cache table
+        private const val TABLE_AUTOMIX_VIBE_CACHE = "automix_vibe_cache"
+        private const val COL_AVC_VIBE_ID = "vibe_id"
+        private const val COL_AVC_CACHE_KEY = "cache_key"
+        private const val COL_AVC_TRACK_IDS = "track_ids"
 
         @Volatile
         private var instance: UserLibraryDatabaseHelper? = null
@@ -138,6 +144,16 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             );
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_AUTOMIX_VIBE_CACHE (
+                $COL_AVC_VIBE_ID TEXT PRIMARY KEY,
+                $COL_AVC_CACHE_KEY TEXT NOT NULL,
+                $COL_AVC_TRACK_IDS TEXT NOT NULL
+            );
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -173,6 +189,17 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         }
         if (oldVersion < 6) {
             db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRANSITIONS ADD COLUMN $COL_PTR_PRESERVE_PITCH INTEGER DEFAULT 1")
+        }
+        if (oldVersion < 7) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_AUTOMIX_VIBE_CACHE (
+                    $COL_AVC_VIBE_ID TEXT PRIMARY KEY,
+                    $COL_AVC_CACHE_KEY TEXT NOT NULL,
+                    $COL_AVC_TRACK_IDS TEXT NOT NULL
+                );
+                """.trimIndent()
+            )
         }
     }
 
@@ -559,5 +586,50 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
             }
         }
         return result
+    }
+
+    // --- Automix vibe cache ---
+
+    fun getAutomixVibeCache(): Map<String, Pair<String, List<Long>>> {
+        val result = mutableMapOf<String, Pair<String, List<Long>>>()
+        readableDatabase.query(
+            TABLE_AUTOMIX_VIBE_CACHE,
+            arrayOf(COL_AVC_VIBE_ID, COL_AVC_CACHE_KEY, COL_AVC_TRACK_IDS),
+            null,
+            null,
+            null,
+            null,
+            null
+        ).use { cursor ->
+            val vibeCol = cursor.getColumnIndexOrThrow(COL_AVC_VIBE_ID)
+            val keyCol = cursor.getColumnIndexOrThrow(COL_AVC_CACHE_KEY)
+            val idsCol = cursor.getColumnIndexOrThrow(COL_AVC_TRACK_IDS)
+            while (cursor.moveToNext()) {
+                val vibeId = cursor.getString(vibeCol)
+                val cacheKey = cursor.getString(keyCol)
+                val rawIds = cursor.getString(idsCol)
+                val ids = if (rawIds.isBlank()) {
+                    emptyList()
+                } else {
+                    rawIds.split(',').mapNotNull { it.trim().toLongOrNull() }
+                }
+                result[vibeId] = cacheKey to ids
+            }
+        }
+        return result
+    }
+
+    fun saveAutomixVibeCache(vibeId: String, cacheKey: String, trackIds: List<Long>) {
+        val values = ContentValues().apply {
+            put(COL_AVC_VIBE_ID, vibeId)
+            put(COL_AVC_CACHE_KEY, cacheKey)
+            put(COL_AVC_TRACK_IDS, trackIds.joinToString(","))
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_AUTOMIX_VIBE_CACHE,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
     }
 }

@@ -100,6 +100,14 @@ class UserLibraryRepository(private val context: Context) {
         dbHelper.getPlaylistTrackIds(playlistId)
     }
 
+    suspend fun getAutomixVibeCache(): Map<String, Pair<String, List<Long>>> = withContext(Dispatchers.IO) {
+        dbHelper.getAutomixVibeCache()
+    }
+
+    suspend fun saveAutomixVibeCache(vibeId: String, cacheKey: String, trackIds: List<Long>) = withContext(Dispatchers.IO) {
+        dbHelper.saveAutomixVibeCache(vibeId, cacheKey, trackIds)
+    }
+
     suspend fun addTrackToPlaylist(playlistId: Long, songId: Long): Boolean = withContext(Dispatchers.IO) {
         val success = dbHelper.addTrackToPlaylist(playlistId, songId)
         if (success) {

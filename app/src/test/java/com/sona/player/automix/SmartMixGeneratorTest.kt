@@ -319,4 +319,39 @@ class SmartMixGeneratorTest {
         assertTrue("Expected peak ($midEnergy) > start ($firstEnergy)", midEnergy > firstEnergy)
         assertTrue("Expected peak ($midEnergy) > end ($lastEnergy)", midEnergy > lastEnergy)
     }
+
+    @Test
+    fun testLargePoolBoundedChainingIsFastAndDeterministic() {
+        val songs = (1..2000).map { id ->
+            mockSong(id.toLong(), "Track $id", "Artist ${id % 200}", album = "Album ${id % 300}")
+        }
+        val analyses = songs.associate { song ->
+            val bpm = 95f + (song.id % 50).toFloat()
+            val energy = 0.55f + ((song.id % 40) / 100f)
+            song.id to mockAnalysis(song.id, bpm = bpm, energy = energy, keyIndex = (song.id % 12).toInt())
+        }
+
+        val startMs = System.currentTimeMillis()
+        val mixA = SmartMixGenerator.generateVibeMix(
+            vibe = AutomixVibe.HIGH_ENERGY,
+            allSongs = songs,
+            analysisProvider = { analyses[it] },
+            maxTracks = 50,
+            dayEpoch = 20000L
+        )
+        val elapsedMs = System.currentTimeMillis() - startMs
+
+        val mixB = SmartMixGenerator.generateVibeMix(
+            vibe = AutomixVibe.HIGH_ENERGY,
+            allSongs = songs,
+            analysisProvider = { analyses[it] },
+            maxTracks = 50,
+            dayEpoch = 20000L
+        )
+
+        assertEquals(50, mixA.size)
+        assertEquals(50, mixA.map { it.id }.distinct().size)
+        assertEquals(mixA.map { it.id }, mixB.map { it.id })
+        assertTrue("Expected bounded chaining < 2000ms, took ${elapsedMs}ms", elapsedMs < 2000L)
+    }
 }

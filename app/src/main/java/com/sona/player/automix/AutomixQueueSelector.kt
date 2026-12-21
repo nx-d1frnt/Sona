@@ -311,6 +311,40 @@ object AutomixQueueSelector {
         return if (count > 0) (sum / count).toFloat() else null
     }
 
+    internal class PrecomputedTrack(
+        val analysis: TrackAnalysis,
+        val bpmOut: Float,
+        val bpmIn: Float,
+        val beatConfOut: Float?,
+        val beatConfIn: Float?,
+        val crestDb: Float?
+    )
+
+    internal fun precomputeTrack(analysis: TrackAnalysis): PrecomputedTrack = PrecomputedTrack(
+        analysis = analysis,
+        bpmOut = localBpm(analysis, analysis.mixOutMs),
+        bpmIn = localBpm(analysis, analysis.cueInMs),
+        beatConfOut = localBeatConfidence(analysis, analysis.mixOutMs),
+        beatConfIn = localBeatConfidence(analysis, analysis.cueInMs),
+        crestDb = crestFactorDb(analysis)
+    )
+
+    internal fun computeCompatibilityScore(
+        current: PrecomputedTrack,
+        candidate: PrecomputedTrack,
+        preferences: AutomixPreferences = AutomixPreferences()
+    ): Float = scoreCompatibility(
+        current = current.analysis,
+        candidate = candidate.analysis,
+        bpmA = current.bpmOut,
+        bpmB = candidate.bpmIn,
+        confA = current.beatConfOut,
+        confB = candidate.beatConfIn,
+        crestA = current.crestDb,
+        crestB = candidate.crestDb,
+        preferences = preferences
+    )
+
     fun computeCompatibilityScore(
         current: TrackAnalysis,
         candidate: TrackAnalysis,
@@ -319,6 +353,31 @@ object AutomixQueueSelector {
     ): Float {
         val bpmA = precomputedBpmA ?: localBpm(current, current.mixOutMs)
         val bpmB = localBpm(candidate, candidate.cueInMs)
+        if (!bpmA.isFinite() || bpmA <= 0f || !bpmB.isFinite() || bpmB <= 0f) return 0.3f
+        return scoreCompatibility(
+            current = current,
+            candidate = candidate,
+            bpmA = bpmA,
+            bpmB = bpmB,
+            confA = localBeatConfidence(current, current.mixOutMs),
+            confB = localBeatConfidence(candidate, candidate.cueInMs),
+            crestA = crestFactorDb(current),
+            crestB = crestFactorDb(candidate),
+            preferences = preferences
+        )
+    }
+
+    private fun scoreCompatibility(
+        current: TrackAnalysis,
+        candidate: TrackAnalysis,
+        bpmA: Float,
+        bpmB: Float,
+        confA: Float?,
+        confB: Float?,
+        crestA: Float?,
+        crestB: Float?,
+        preferences: AutomixPreferences
+    ): Float {
         if (!bpmA.isFinite() || bpmA <= 0f || !bpmB.isFinite() || bpmB <= 0f) return 0.3f
 
         // Compare direct BPM, double-time (2x), and half-time (0.5x)
@@ -345,8 +404,6 @@ object AutomixQueueSelector {
         val keyWeight = if (preferences.harmonicMixingStrict && keyA != null && keyB != null) KEY_WEIGHT * minOf(keyA.confidence, keyB.confidence) else 0f
         val keyScore = if (keyA != null && keyB != null) MusicalKey.compatibility(keyA, keyB) else 0f
 
-        val confA = localBeatConfidence(current, current.mixOutMs)
-        val confB = localBeatConfidence(candidate, candidate.cueInMs)
         val rhythmWeight = if (confA != null && confB != null) RHYTHM_WEIGHT else 0f
         val rhythmScore = if (confA != null && confB != null) (1f - abs(confA - confB)).coerceIn(0.2f, 1f) else 0f
 
@@ -355,8 +412,6 @@ object AutomixQueueSelector {
         val vocalWeight = if (preferences.avoidVocalClash && vocA != null && vocB != null) VOCAL_WEIGHT else 0f
         val vocalScore = if (vocA != null && vocB != null) (1f - abs(vocA - vocB).toFloat()).coerceIn(0.3f, 1f) else 0f
 
-        val crestA = crestFactorDb(current)
-        val crestB = crestFactorDb(candidate)
         val dynamicsWeight = if (crestA != null && crestB != null) DYNAMICS_WEIGHT else 0f
         val dynamicsScore = if (crestA != null && crestB != null) (1f - abs(crestA - crestB) / 14f).coerceIn(0.25f, 1f) else 0f
 

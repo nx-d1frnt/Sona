@@ -38,6 +38,7 @@ import com.sona.player.lyrics.repository.LyricsRepository
 import com.sona.player.ui.components.ArtistAlbumViewTarget
 import com.sona.player.ui.components.PlaylistViewTarget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -290,43 +292,130 @@ class MainViewModel(
             .take(100)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _automixRefreshSalt = MutableStateFlow(0L)
+    private val _automixVibeSets = MutableStateFlow<Map<AutomixVibe, List<Song>>>(emptyMap())
+    val automixVibeSets: StateFlow<Map<AutomixVibe, List<Song>>> = _automixVibeSets.asStateFlow()
 
-    private val automixEffectiveDayFlow: Flow<Long> = combine(
-        flow {
-            while (currentCoroutineContext().isActive) {
-                emit(SmartMixGenerator.currentDayEpoch())
-                delay(60_000L)
-            }
-        }.distinctUntilChanged(),
-        _automixRefreshSalt
-    ) { epochDay, salt ->
-        if (salt != 0L) epochDay xor salt else epochDay
+    private val _generatingAutomixVibes = MutableStateFlow<Set<AutomixVibe>>(emptySet())
+    val generatingAutomixVibes: StateFlow<Set<AutomixVibe>> = _generatingAutomixVibes.asStateFlow()
+
+    private var automixCacheKey: String = ""
+    private var automixCachedSongs: List<Song> = emptyList()
+    private var automixProgressiveJob: Job? = null
+
+    private val automixDayFlow: Flow<Long> = flow {
+        while (currentCoroutineContext().isActive) {
+            emit(SmartMixGenerator.currentDayEpoch())
+            delay(60_000L)
+        }
     }.distinctUntilChanged()
 
-    val automixVibeSets: StateFlow<Map<AutomixVibe, List<Song>>> = combine(
-        activeSongs,
-        analysisRefreshTrigger,
-        playStats,
-        settings,
-        automixEffectiveDayFlow
-    ) { songs, _, stats, userSettings, effectiveDay ->
-        if (songs.isEmpty()) emptyMap()
-        else {
-            AutomixVibe.entries.associateWith { vibe ->
-                SmartMixGenerator.generateVibeMix(
-                    vibe = vibe,
-                    allSongs = songs,
-                    analysisProvider = { playerManager.getCachedAnalysis(it) },
-                    playStats = stats,
-                    maxTracks = userSettings.automixPlaylistSize,
-                    preferences = userSettings.automixPreferences(),
-                    dayEpoch = effectiveDay
-                )
+    private val automixSettingsKeyFlow = settings
+        .map { Triple(it.automixPlaylistSize, it.automixPreferences(), it.blacklistedFolders.sorted()) }
+        .distinctUntilChanged()
+
+    private val analysisFinishedFlow: Flow<Int> = playerManager.libraryAnalysis
+        .filter { !it.running }
+        .map { it.completed }
+        .distinctUntilChanged()
+
+    init {
+        viewModelScope.launch {
+            combine(
+                activeSongs,
+                automixDayFlow,
+                automixSettingsKeyFlow,
+                analysisFinishedFlow
+            ) { songs, dayEpoch, (size, prefs, blacklisted), analysisCompleted ->
+                val key = buildAutomixCacheKey(dayEpoch, size, prefs, blacklisted, analysisCompleted)
+                songs to key
+            }.collect { (songs, key) ->
+                if (songs.isEmpty()) {
+                    automixProgressiveJob?.cancel()
+                    automixCacheKey = ""
+                    automixCachedSongs = emptyList()
+                    _automixVibeSets.value = emptyMap()
+                    _generatingAutomixVibes.value = emptySet()
+                    return@collect
+                }
+                automixCacheKey = key
+                automixCachedSongs = songs
+                automixProgressiveJob?.cancel()
+                val diskCache = userLibraryRepository.getAutomixVibeCache()
+                val songsById = songs.associateBy { it.id }
+                val hydrated = mutableMapOf<AutomixVibe, List<Song>>()
+                for (vibe in AutomixVibe.entries) {
+                    val entry = diskCache[vibe.id] ?: continue
+                    if (entry.first == key) {
+                        hydrated[vibe] = entry.second.mapNotNull { songsById[it] }
+                    }
+                }
+                _automixVibeSets.value = hydrated
+                if (_selectedTab.value == MainNavTab.PLAYLISTS) {
+                    ensureAutomixVibesGenerated()
+                }
             }
         }
-    }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    }
+
+    private fun buildAutomixCacheKey(
+        dayEpoch: Long,
+        size: Int,
+        prefs: com.sona.player.automix.AutomixPreferences,
+        blacklisted: List<String>,
+        analysisCompleted: Int
+    ): String = listOf(
+        dayEpoch,
+        size,
+        prefs.harmonicMixingStrict,
+        prefs.avoidVocalClash,
+        prefs.energyMatching,
+        prefs.transitionDurationMs ?: -1L,
+        analysisCompleted,
+        blacklisted.joinToString(",")
+    ).joinToString("|")
+
+    private fun ensureAutomixVibesGenerated() {
+        val missing = AutomixVibe.entries.filter { it !in _automixVibeSets.value }
+        if (missing.isEmpty() || automixCachedSongs.isEmpty()) return
+        if (automixProgressiveJob?.isActive == true) return
+        val targetKey = automixCacheKey
+        val songs = automixCachedSongs
+        val stats = playStats.value
+        val userSettings = settings.value
+        val dayEpoch = SmartMixGenerator.currentDayEpoch()
+        automixProgressiveJob = viewModelScope.launch {
+            val started = mutableSetOf<AutomixVibe>()
+            try {
+                for (vibe in missing) {
+                    if (!currentCoroutineContext().isActive || automixCacheKey != targetKey) break
+                    if (vibe in _automixVibeSets.value) continue
+                    started.add(vibe)
+                    _generatingAutomixVibes.value = _generatingAutomixVibes.value + vibe
+                    val mix = withContext(Dispatchers.Default) {
+                        SmartMixGenerator.generateVibeMix(
+                            vibe = vibe,
+                            allSongs = songs,
+                            analysisProvider = { playerManager.getCachedAnalysis(it) },
+                            playStats = stats,
+                            maxTracks = userSettings.automixPlaylistSize,
+                            preferences = userSettings.automixPreferences(),
+                            dayEpoch = dayEpoch
+                        )
+                    }
+                    started.remove(vibe)
+                    _generatingAutomixVibes.value = _generatingAutomixVibes.value - vibe
+                    if (automixCacheKey == targetKey) {
+                        _automixVibeSets.value = _automixVibeSets.value + (vibe to mix)
+                        userLibraryRepository.saveAutomixVibeCache(vibe.id, targetKey, mix.map { it.id })
+                    }
+                }
+            } finally {
+                if (started.isNotEmpty()) {
+                    _generatingAutomixVibes.value = _generatingAutomixVibes.value - started
+                }
+            }
+        }
+    }
 
     val albums: StateFlow<List<Album>> = combine(activeSongs) { (songs) ->
         UserLibraryRepository.extractAlbums(songs)
@@ -440,6 +529,9 @@ class MainViewModel(
 
     fun selectTab(tab: MainNavTab) {
         _selectedTab.value = tab
+        if (tab == MainNavTab.PLAYLISTS) {
+            ensureAutomixVibesGenerated()
+        }
     }
 
     fun loadSongs() {
@@ -544,58 +636,84 @@ class MainViewModel(
     }
 
     fun openAutomixSet(vibe: AutomixVibe) {
-        val cached = automixVibeSets.value[vibe]
+        val cached = _automixVibeSets.value[vibe]
         if (cached != null) {
             triggerMicroAnalysisIfNeeded(cached.size)
             _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, cached)
             return
         }
+        _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, emptyList(), isLoading = true)
         viewModelScope.launch {
-            val allSongs = _rawSongs.value
+            val allSongs = activeSongs.value.ifEmpty { _rawSongs.value }
             val stats = playStats.value
             val userSettings = settings.value
             val dayEpoch = SmartMixGenerator.currentDayEpoch()
-            val songs = withContext(Dispatchers.Default) {
-                SmartMixGenerator.generateVibeMix(
-                    vibe = vibe,
-                    allSongs = allSongs,
-                    analysisProvider = { playerManager.getCachedAnalysis(it) },
-                    playStats = stats,
-                    maxTracks = userSettings.automixPlaylistSize,
-                    preferences = userSettings.automixPreferences(),
-                    dayEpoch = dayEpoch
-                )
+            val targetKey = automixCacheKey
+            _generatingAutomixVibes.value = _generatingAutomixVibes.value + vibe
+            try {
+                val songs = withContext(Dispatchers.Default) {
+                    SmartMixGenerator.generateVibeMix(
+                        vibe = vibe,
+                        allSongs = allSongs,
+                        analysisProvider = { playerManager.getCachedAnalysis(it) },
+                        playStats = stats,
+                        maxTracks = userSettings.automixPlaylistSize,
+                        preferences = userSettings.automixPreferences(),
+                        dayEpoch = dayEpoch
+                    )
+                }
+                if (targetKey.isNotEmpty() && automixCacheKey == targetKey) {
+                    _automixVibeSets.value = _automixVibeSets.value + (vibe to songs)
+                    userLibraryRepository.saveAutomixVibeCache(vibe.id, targetKey, songs.map { it.id })
+                }
+                triggerMicroAnalysisIfNeeded(songs.size)
+                val current = _playlistViewTarget.value
+                if (current is PlaylistViewTarget.AutomixSet && current.vibe == vibe) {
+                    _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, songs, isLoading = false)
+                }
+            } finally {
+                _generatingAutomixVibes.value = _generatingAutomixVibes.value - vibe
             }
-            triggerMicroAnalysisIfNeeded(songs.size)
-            _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, songs)
         }
     }
 
     fun refreshAutomixSet(vibe: AutomixVibe) {
-        val newSalt = System.currentTimeMillis()
-        _automixRefreshSalt.value = newSalt
-        val effectiveDay = SmartMixGenerator.currentDayEpoch() xor newSalt
+        val effectiveDay = SmartMixGenerator.currentDayEpoch() xor System.currentTimeMillis()
+        _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, emptyList(), isLoading = true)
         viewModelScope.launch {
-            val allSongs = _rawSongs.value
+            val allSongs = activeSongs.value.ifEmpty { _rawSongs.value }
             val stats = playStats.value
             val userSettings = settings.value
-            val refreshed = withContext(Dispatchers.Default) {
-                SmartMixGenerator.generateVibeMix(
-                    vibe = vibe,
-                    allSongs = allSongs,
-                    analysisProvider = { playerManager.getCachedAnalysis(it) },
-                    playStats = stats,
-                    maxTracks = userSettings.automixPlaylistSize,
-                    preferences = userSettings.automixPreferences(),
-                    dayEpoch = effectiveDay
-                )
+            val targetKey = automixCacheKey
+            _generatingAutomixVibes.value = _generatingAutomixVibes.value + vibe
+            try {
+                val refreshed = withContext(Dispatchers.Default) {
+                    SmartMixGenerator.generateVibeMix(
+                        vibe = vibe,
+                        allSongs = allSongs,
+                        analysisProvider = { playerManager.getCachedAnalysis(it) },
+                        playStats = stats,
+                        maxTracks = userSettings.automixPlaylistSize,
+                        preferences = userSettings.automixPreferences(),
+                        dayEpoch = effectiveDay
+                    )
+                }
+                if (targetKey.isNotEmpty() && automixCacheKey == targetKey) {
+                    _automixVibeSets.value = _automixVibeSets.value + (vibe to refreshed)
+                    userLibraryRepository.saveAutomixVibeCache(vibe.id, targetKey, refreshed.map { it.id })
+                }
+                val current = _playlistViewTarget.value
+                if (current is PlaylistViewTarget.AutomixSet && current.vibe == vibe) {
+                    _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, refreshed, isLoading = false)
+                }
+            } finally {
+                _generatingAutomixVibes.value = _generatingAutomixVibes.value - vibe
             }
-            _playlistViewTarget.value = PlaylistViewTarget.AutomixSet(vibe, refreshed)
         }
     }
 
     fun playAutomixSet(vibe: AutomixVibe, songs: List<Song>? = null) {
-        val ready = songs ?: automixVibeSets.value[vibe]
+        val ready = if (!songs.isNullOrEmpty()) songs else _automixVibeSets.value[vibe]
         if (ready != null) {
             if (ready.isEmpty()) return
             triggerMicroAnalysisIfNeeded(ready.size)
@@ -605,20 +723,30 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            val allSongs = _rawSongs.value
+            val allSongs = activeSongs.value.ifEmpty { _rawSongs.value }
             val stats = playStats.value
             val userSettings = settings.value
             val dayEpoch = SmartMixGenerator.currentDayEpoch()
-            val listToPlay = withContext(Dispatchers.Default) {
-                SmartMixGenerator.generateVibeMix(
-                    vibe = vibe,
-                    allSongs = allSongs,
-                    analysisProvider = { playerManager.getCachedAnalysis(it) },
-                    playStats = stats,
-                    maxTracks = userSettings.automixPlaylistSize,
-                    preferences = userSettings.automixPreferences(),
-                    dayEpoch = dayEpoch
-                )
+            val targetKey = automixCacheKey
+            _generatingAutomixVibes.value = _generatingAutomixVibes.value + vibe
+            val listToPlay = try {
+                withContext(Dispatchers.Default) {
+                    SmartMixGenerator.generateVibeMix(
+                        vibe = vibe,
+                        allSongs = allSongs,
+                        analysisProvider = { playerManager.getCachedAnalysis(it) },
+                        playStats = stats,
+                        maxTracks = userSettings.automixPlaylistSize,
+                        preferences = userSettings.automixPreferences(),
+                        dayEpoch = dayEpoch
+                    )
+                }
+            } finally {
+                _generatingAutomixVibes.value = _generatingAutomixVibes.value - vibe
+            }
+            if (targetKey.isNotEmpty() && automixCacheKey == targetKey) {
+                _automixVibeSets.value = _automixVibeSets.value + (vibe to listToPlay)
+                userLibraryRepository.saveAutomixVibeCache(vibe.id, targetKey, listToPlay.map { it.id })
             }
             if (listToPlay.isEmpty()) return@launch
             triggerMicroAnalysisIfNeeded(listToPlay.size)
@@ -674,15 +802,20 @@ class MainViewModel(
                 ?: mostPlayedSongs.value.firstOrNull()
                 ?: songs.random()
 
-            val mix = SmartMixGenerator.generateSeedMix(
-                seedSong = seedSong,
-                allSongs = songs,
-                analysisProvider = { playerManager.getCachedAnalysis(it) },
-                playStats = playStats.value,
-                maxTracks = settings.value.automixPlaylistSize,
-                preferences = settings.value.automixPreferences(),
-                dayEpoch = SmartMixGenerator.currentDayEpoch()
-            )
+            val stats = playStats.value
+            val userSettings = settings.value
+            val dayEpoch = SmartMixGenerator.currentDayEpoch()
+            val mix = withContext(Dispatchers.Default) {
+                SmartMixGenerator.generateSeedMix(
+                    seedSong = seedSong,
+                    allSongs = songs,
+                    analysisProvider = { playerManager.getCachedAnalysis(it) },
+                    playStats = stats,
+                    maxTracks = userSettings.automixPlaylistSize,
+                    preferences = userSettings.automixPreferences(),
+                    dayEpoch = dayEpoch
+                )
+            }
 
             val mixIds = mix.map { it.id }.toSet()
             val remaining = songs.filter { it.id !in mixIds }.shuffled()
@@ -722,34 +855,40 @@ class MainViewModel(
         viewModelScope.launch {
             val songs: List<Song>
             if (playlist.isSmart) {
-                val regenerated = when {
-                    playlist.smartType == "SEED" && playlist.seedSongId != null -> {
-                        val seedSong = _rawSongs.value.firstOrNull { it.id == playlist.seedSongId }
-                        if (seedSong != null) {
-                            SmartMixGenerator.generateSeedMix(
-                                seedSong = seedSong,
-                                allSongs = _rawSongs.value,
+                val allSongs = _rawSongs.value
+                val stats = playStats.value
+                val userSettings = settings.value
+                val dayEpoch = SmartMixGenerator.currentDayEpoch()
+                val regenerated = withContext(Dispatchers.Default) {
+                    when {
+                        playlist.smartType == "SEED" && playlist.seedSongId != null -> {
+                            val seedSong = allSongs.firstOrNull { it.id == playlist.seedSongId }
+                            if (seedSong != null) {
+                                SmartMixGenerator.generateSeedMix(
+                                    seedSong = seedSong,
+                                    allSongs = allSongs,
+                                    analysisProvider = { playerManager.getCachedAnalysis(it) },
+                                    playStats = stats,
+                                    maxTracks = userSettings.automixPlaylistSize,
+                                    preferences = userSettings.automixPreferences(),
+                                    dayEpoch = dayEpoch
+                                )
+                            } else null
+                        }
+                        AutomixVibe.fromId(playlist.smartType) != null -> {
+                            val vibe = AutomixVibe.fromId(playlist.smartType)!!
+                            SmartMixGenerator.generateVibeMix(
+                                vibe = vibe,
+                                allSongs = allSongs,
                                 analysisProvider = { playerManager.getCachedAnalysis(it) },
-                                playStats = playStats.value,
-                                maxTracks = settings.value.automixPlaylistSize,
-                                preferences = settings.value.automixPreferences(),
-                                dayEpoch = SmartMixGenerator.currentDayEpoch()
+                                playStats = stats,
+                                maxTracks = userSettings.automixPlaylistSize,
+                                preferences = userSettings.automixPreferences(),
+                                dayEpoch = dayEpoch
                             )
-                        } else null
+                        }
+                        else -> null
                     }
-                    AutomixVibe.fromId(playlist.smartType) != null -> {
-                        val vibe = AutomixVibe.fromId(playlist.smartType)!!
-                        SmartMixGenerator.generateVibeMix(
-                            vibe = vibe,
-                            allSongs = _rawSongs.value,
-                            analysisProvider = { playerManager.getCachedAnalysis(it) },
-                            playStats = playStats.value,
-                            maxTracks = settings.value.automixPlaylistSize,
-                            preferences = settings.value.automixPreferences(),
-                            dayEpoch = SmartMixGenerator.currentDayEpoch()
-                        )
-                    }
-                    else -> null
                 }
 
                 if (!regenerated.isNullOrEmpty()) {

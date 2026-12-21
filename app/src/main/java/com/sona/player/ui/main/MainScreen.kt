@@ -142,6 +142,7 @@ fun MainScreen(
     val recentlyAddedSongs by viewModel.recentlyAddedSongs.collectAsState()
     val mostPlayedSongs by viewModel.mostPlayedSongs.collectAsState()
     val automixSets by viewModel.automixVibeSets.collectAsState()
+    val generatingAutomixVibes by viewModel.generatingAutomixVibes.collectAsState()
     val albums by viewModel.albums.collectAsState()
     val artists by viewModel.artists.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -705,6 +706,7 @@ fun MainScreen(
                         recentlyAddedSongs = recentlyAddedSongs,
                         mostPlayedSongs = mostPlayedSongs,
                         automixSets = automixSets,
+                        generatingAutomixVibes = generatingAutomixVibes,
                         currentPlayingSongId = playerState.currentSong?.id,
                         isPlaying = playerState.isPlaying,
                         onOpenFavorites = { viewModel.openFavoritesView() },
