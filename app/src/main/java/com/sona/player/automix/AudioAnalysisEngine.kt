@@ -89,7 +89,6 @@ class AudioAnalysisEngine(private val context: Context) {
             val valid = beats.filter { it.confidence >= 0.30f && it.bpm.isFinite() && it.bpm > 0f }
             if (valid.isEmpty()) return null
             val high = valid.filter { it.confidence >= 0.65f }
-            high.firstOrNull { it.startMs == coreStartMs }?.let { return it.bpm }
             val pool = if (high.isNotEmpty()) high else valid
             fun foldTo(bpm: Float, anchor: Float): Float {
                 val halfDiff = abs(bpm * 0.5f - anchor)
@@ -193,6 +192,7 @@ class AudioAnalysisEngine(private val context: Context) {
         val ranges = analysisWindowRanges(duration)
         val energyScores = mutableListOf<Float>()
         val loudnessSections = mutableListOf<LoudnessSection>()
+        val timbreWindows = mutableListOf<Pair<BeatTracker.WindowTimbre, Double>>()
         val keySession = KeyDetector.Session()
         val vocals = mutableListOf<VocalSection>()
         var windowIdx = 0
@@ -208,6 +208,9 @@ class AudioAnalysisEngine(private val context: Context) {
                 }
                 if (!existing.loudnessAnalyzed) {
                     LoudnessAnalyzer.analyze(window)?.let { loudnessSections += it }
+                }
+                if (!existing.timbreAnalyzed) {
+                    BeatTracker.analyzeTimbre(window)?.let { timbreWindows += it to if (idx == 1) 2.0 else 1.0 }
                 }
                 if (!existing.keyAnalyzed) {
                     keySession.addWindow(window, weight = if (idx == 1) 2.0 else 1.0)
@@ -233,6 +236,10 @@ class AudioAnalysisEngine(private val context: Context) {
         }
         if (!existing.loudnessAnalyzed) {
             result = result.copy(loudnessSections = loudnessSections, loudnessAnalyzed = true)
+        }
+        if (!existing.timbreAnalyzed) {
+            val (centroid, flatness) = combineTimbre(timbreWindows)
+            result = result.copy(spectralCentroid = centroid, spectralFlatness = flatness, timbreAnalyzed = true)
         }
         if (!existing.keyAnalyzed) {
             val key = keySession.estimate()
@@ -263,6 +270,7 @@ class AudioAnalysisEngine(private val context: Context) {
         val vocals = mutableListOf<VocalSection>()
         val loudnessSections = mutableListOf<LoudnessSection>()
         val energyScores = mutableListOf<Float>()
+        val timbreWindows = mutableListOf<Pair<BeatTracker.WindowTimbre, Double>>()
         val keySession = KeyDetector.Session()
         var decodeMs = 0L
         var beatMs = 0L
@@ -311,7 +319,9 @@ class AudioAnalysisEngine(private val context: Context) {
                 TrackEnergyAnalyzer.windowScore(window)?.let { energyScores += it }
 
                 val beforeBeats = android.os.SystemClock.elapsedRealtime()
-                BeatTracker.analyze(window)?.let { beats += it }
+                val rhythmAndTimbre = BeatTracker.analyzeWithTimbre(window)
+                rhythmAndTimbre.beats?.let { beats += it }
+                rhythmAndTimbre.timbre?.let { timbreWindows += it to if (idx == 1) 2.0 else 1.0 }
                 beatMs += android.os.SystemClock.elapsedRealtime() - beforeBeats
 
                 val beforeKey = android.os.SystemClock.elapsedRealtime()
@@ -421,6 +431,7 @@ class AudioAnalysisEngine(private val context: Context) {
         )
 
         val key = keySession.estimate()
+        val (spectralCentroid, spectralFlatness) = combineTimbre(timbreWindows)
 
         return TrackAnalysis(
             songId = song.id,
@@ -437,6 +448,9 @@ class AudioAnalysisEngine(private val context: Context) {
             keyIndex = key?.index ?: -1,
             keyConfidence = key?.confidence ?: 0f,
             keyAnalyzed = true,
+            spectralCentroid = spectralCentroid,
+            spectralFlatness = spectralFlatness,
+            timbreAnalyzed = true,
             deepCueInMs = deepCueInMs,
             crossfadeDurationMs = recommendedMixDurationMs,
             durationMs = durationMs
@@ -764,9 +778,23 @@ class AudioAnalysisEngine(private val context: Context) {
             crossfadeDurationMs = mixDuration,
             loudnessAnalyzed = true,
             keyAnalyzed = true, // Decode failed; don't retry the key pass forever
+            timbreAnalyzed = true,
             durationMs = duration,
             analysisFailed = true
         )
+    }
+
+    private fun combineTimbre(weighted: List<Pair<BeatTracker.WindowTimbre, Double>>): Pair<Float, Float> {
+        if (weighted.isEmpty()) return -1f to -1f
+        var wSum = 0.0
+        var cSum = 0.0
+        var fSum = 0.0
+        for ((timbre, w) in weighted) {
+            cSum += timbre.centroid * w
+            fSum += timbre.flatness * w
+            wSum += w
+        }
+        return if (wSum > 0.0) (cSum / wSum).toFloat() to (fSum / wSum).toFloat() else -1f to -1f
     }
 
     private fun fallbackBpmForId(songId: Long): Float {

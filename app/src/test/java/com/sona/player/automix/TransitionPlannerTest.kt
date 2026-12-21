@@ -477,4 +477,40 @@ class TransitionPlannerTest {
         assertFalse("Unexpected destructive tool ${planTempo.tool}", planTempo.tool in destructiveTools)
         assertTrue("durationMs=${planTempo.durationMs} should not be shrunk", planTempo.durationMs >= 4000L)
     }
+
+    @Test fun matchedCompatibleTracksDoNotSwitchToDropCutOnAntiRepetition() {
+        val outgoing = from().copy(bpm = 124f, energy = 0.7f, keyIndex = 0, keyConfidence = 0.9f,
+            beatSections = listOf(beats(270_000, 300_000, 124f)))
+        val incoming = to(124f).copy(energy = 0.7f, keyIndex = 7, keyConfidence = 0.9f)
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO,
+            previousTool = AutomixTransitionTool.BASS_SWAP_DROP)
+        assertNotEquals("Should use smooth blend instead of Drop Cut on compatible pair",
+            AutomixTransitionTool.DOWNBEAT_DROP_CUT, plan.tool)
+        assertEquals(AutomixTransitionTool.SILKY_WARM_ISOLATOR, plan.tool)
+    }
+
+    @Test fun matchedCleanTracksDoNotPickEchoOutOverSmoothBlend() {
+        val outgoing = from().copy(bpm = 124f, energy = 0.7f, keyIndex = 0, keyConfidence = 0.9f,
+            beatSections = listOf(beats(270_000, 300_000, 124f)))
+        val incoming = to(124f).copy(energy = 0.7f, keyIndex = 7, keyConfidence = 0.9f)
+        val plan = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO)
+        assertNotEquals(AutomixTransitionTool.ECHO_OUT, plan.tool)
+    }
+
+    @Test fun consecutiveSyncedVocalTracksBreakEchoOutStreak() {
+        val outgoing = from().copy(bpm = 124f, energy = 0.7f, keyIndex = 0, keyConfidence = 0.9f,
+            beatSections = listOf(beats(270_000, 300_000, 124f)),
+            vocalSections = listOf(VocalSection(270_000, 300_000, 0.55f)))
+        val incoming = to(124f).copy(energy = 0.7f, keyIndex = 7, keyConfidence = 0.9f,
+            vocalSections = listOf(VocalSection(0, 24_000, 0.55f)))
+        val first = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO)
+        assertEquals(AutomixTransitionTool.ECHO_OUT, first.tool)
+        val second = TransitionPlanner.plan(outgoing, incoming, AutomixMode.CLASSIC_OUTRO,
+            previousTool = AutomixTransitionTool.ECHO_OUT)
+        assertNotEquals("Should break consecutive ECHO_OUT streak on synced compatible pair",
+            AutomixTransitionTool.ECHO_OUT, second.tool)
+        assertTrue("Expected vocal-ducked smooth blend, got ${second.tool}",
+            second.tool == AutomixTransitionTool.FILTER_ECHO_WASH || second.tool == AutomixTransitionTool.SILKY_WARM_ISOLATOR)
+        assertTrue(second.vocalDuckingActive)
+    }
 }

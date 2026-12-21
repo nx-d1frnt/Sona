@@ -22,7 +22,7 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "sona_automix_analysis.db"
-        private const val DATABASE_VERSION = 9
+        private const val DATABASE_VERSION = 10
 
         private const val TABLE_NAME = "track_analysis"
         private const val COL_SONG_ID = "song_id"
@@ -50,6 +50,9 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
         private const val COL_INTRO_KEY_CONFIDENCE = "intro_key_confidence"
         private const val COL_OUTRO_KEY_INDEX = "outro_key_index"
         private const val COL_OUTRO_KEY_CONFIDENCE = "outro_key_confidence"
+        private const val COL_SPECTRAL_CENTROID = "spectral_centroid"
+        private const val COL_SPECTRAL_FLATNESS = "spectral_flatness"
+        private const val COL_TIMBRE_ANALYZED = "timbre_analyzed"
         private const val COL_ANALYSIS_FAILED = "analysis_failed"
     }
 
@@ -82,6 +85,9 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 $COL_INTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0,
                 $COL_OUTRO_KEY_INDEX INTEGER NOT NULL DEFAULT -1,
                 $COL_OUTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0,
+                $COL_SPECTRAL_CENTROID REAL NOT NULL DEFAULT -1,
+                $COL_SPECTRAL_FLATNESS REAL NOT NULL DEFAULT -1,
+                $COL_TIMBRE_ANALYZED INTEGER NOT NULL DEFAULT 0,
                 $COL_ANALYSIS_FAILED INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
@@ -132,6 +138,12 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_INTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_OUTRO_KEY_INDEX INTEGER NOT NULL DEFAULT -1")
             db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_OUTRO_KEY_CONFIDENCE REAL NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 10) {
+            // v10: spectral centroid & flatness for timbre similarity; lazily enriched on old rows.
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_SPECTRAL_CENTROID REAL NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_SPECTRAL_FLATNESS REAL NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COL_TIMBRE_ANALYZED INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -186,6 +198,9 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             val introKeyConfidenceCol = it.getColumnIndexOrThrow(COL_INTRO_KEY_CONFIDENCE)
             val outroKeyIndexCol = it.getColumnIndexOrThrow(COL_OUTRO_KEY_INDEX)
             val outroKeyConfidenceCol = it.getColumnIndexOrThrow(COL_OUTRO_KEY_CONFIDENCE)
+            val spectralCentroidCol = it.getColumnIndexOrThrow(COL_SPECTRAL_CENTROID)
+            val spectralFlatnessCol = it.getColumnIndexOrThrow(COL_SPECTRAL_FLATNESS)
+            val timbreAnalyzedCol = it.getColumnIndexOrThrow(COL_TIMBRE_ANALYZED)
             val analysisFailedCol = it.getColumnIndexOrThrow(COL_ANALYSIS_FAILED)
 
             while (it.moveToNext()) {
@@ -220,6 +235,9 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
                     introKeyConfidence = it.getFloat(introKeyConfidenceCol).takeIf { c -> c.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
                     outroKeyIndex = it.getInt(outroKeyIndexCol).takeIf { k -> k in 0..23 } ?: -1,
                     outroKeyConfidence = it.getFloat(outroKeyConfidenceCol).takeIf { c -> c.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
+                    spectralCentroid = it.getFloat(spectralCentroidCol).takeIf { v -> v.isFinite() && v in 0f..1f } ?: -1f,
+                    spectralFlatness = it.getFloat(spectralFlatnessCol).takeIf { v -> v.isFinite() && v in 0f..1f } ?: -1f,
+                    timbreAnalyzed = it.getInt(timbreAnalyzedCol) == 1,
                     analysisFailed = it.getInt(analysisFailedCol) == 1
                 )
                 result[songId] = analysis
@@ -296,6 +314,9 @@ class AnalysisDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put(COL_INTRO_KEY_CONFIDENCE, if (analysis.introKeyConfidence.isFinite()) analysis.introKeyConfidence else 0f)
             put(COL_OUTRO_KEY_INDEX, analysis.outroKeyIndex)
             put(COL_OUTRO_KEY_CONFIDENCE, if (analysis.outroKeyConfidence.isFinite()) analysis.outroKeyConfidence else 0f)
+            put(COL_SPECTRAL_CENTROID, if (analysis.spectralCentroid.isFinite()) analysis.spectralCentroid else -1f)
+            put(COL_SPECTRAL_FLATNESS, if (analysis.spectralFlatness.isFinite()) analysis.spectralFlatness else -1f)
+            put(COL_TIMBRE_ANALYZED, if (analysis.timbreAnalyzed) 1 else 0)
             put(COL_ANALYSIS_FAILED, if (analysis.analysisFailed) 1 else 0)
         }
     }

@@ -127,9 +127,15 @@ data class TrackAnalysis(
     val introKeyConfidence: Float = 0f,
     val outroKeyIndex: Int = -1,
     val outroKeyConfidence: Float = 0f,
+    val spectralCentroid: Float = -1f,
+    val spectralFlatness: Float = -1f,
+    val timbreAnalyzed: Boolean = true,
     val energyAnalysisVersion: Int = TrackEnergyAnalyzer.VERSION,
     val analysisFailed: Boolean = false
 ) {
+    val hasTimbre: Boolean
+        get() = spectralCentroid.isFinite() && spectralCentroid in 0f..1f &&
+            spectralFlatness.isFinite() && spectralFlatness in 0f..1f
     val musicalKey: MusicalKey? get() = MusicalKey.fromIndex(keyIndex, keyConfidence)
     val introMusicalKey: MusicalKey? get() = MusicalKey.fromIndex(introKeyIndex, introKeyConfidence)
     val outroMusicalKey: MusicalKey? get() = MusicalKey.fromIndex(outroKeyIndex, outroKeyConfidence)
@@ -152,7 +158,7 @@ data class TrackAnalysis(
         get() = vocalAnalysisVersion == VocalActivity.VERSION && vocalSections.isNotEmpty()
 
     /** All analysis passes for the current schema have been attempted. */
-    val isComplete: Boolean get() = loudnessAnalyzed && featureAnalysisAttempted && keyAnalyzed && hasCurrentEnergyAnalysis
+    val isComplete: Boolean get() = loudnessAnalyzed && featureAnalysisAttempted && keyAnalyzed && hasCurrentEnergyAnalysis && timbreAnalyzed
 
     internal val hasCurrentEnergyAnalysis: Boolean
         get() = energyAnalysisVersion == TrackEnergyAnalyzer.VERSION && energy.isFinite() && energy in 0f..1f

@@ -176,4 +176,24 @@ class BeatTrackerTest {
         val strongCore = BeatSection(138_480L, 180_480L, 126.0f, 0.80f, emptyList())
         assertEquals(126.0f, AudioAnalysisEngine.selectTrackBpm(listOf(intro, strongCore, outro), 138_480L)!!, 0.01f)
     }
+
+    @Test fun timbreSeparatesWarmToneFromBrightBroadbandNoise() {
+        val warm = AudioWindow(0L, FloatArray(16_000 * 4) { (sin(2 * PI * 300 * it / 16_000) * 0.4).toFloat() })
+        val rng = java.util.Random(7)
+        val noise = AudioWindow(0L, FloatArray(16_000 * 4) { ((rng.nextDouble() * 2.0 - 1.0) * 0.4).toFloat() })
+        val warmTimbre = requireNotNull(BeatTracker.analyzeTimbre(warm))
+        val noiseTimbre = requireNotNull(BeatTracker.analyzeTimbre(noise))
+        assertTrue("warm centroid=${warmTimbre.centroid} noise=${noiseTimbre.centroid}",
+            warmTimbre.centroid < noiseTimbre.centroid - 0.3f)
+        assertTrue("warm flatness=${warmTimbre.flatness} noise=${noiseTimbre.flatness}",
+            warmTimbre.flatness < noiseTimbre.flatness - 0.4f)
+    }
+
+    @Test fun selectTrackBpmPrefersStrongIntroOutroConsensusOverTwoThirdsCoreOutlier() {
+        val intro = BeatSection(0L, 24_000L, 150.2f, 0.79f, emptyList())
+        val core = BeatSection(72_192L, 105_280L, 99.4f, 0.84f, emptyList())
+        val outro = BeatSection(112_400L, 150_400L, 150.4f, 0.85f, emptyList())
+        val result = requireNotNull(AudioAnalysisEngine.selectTrackBpm(listOf(intro, core, outro), 72_192L))
+        assertEquals(150.3f, result, 0.5f)
+    }
 }

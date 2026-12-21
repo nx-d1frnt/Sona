@@ -310,4 +310,57 @@ class SmartQueueQualityTest {
         assertEquals(7L, match.song.id)
     }
 
+    @Test fun compatibilityScorePrefersMatchingRhythmVocalAndDynamicsProfile() {
+        val current = analysis(1, 120f).copy(
+            loudnessSections = listOf(LoudnessSection(0, 300_000, -10f, 0.95f)),
+            vocalSections = listOf(VocalSection(0, 300_000, 0.05f))
+        )
+        val matching = analysis(2, 120f).copy(
+            loudnessSections = listOf(LoudnessSection(0, 300_000, -10f, 0.95f)),
+            vocalSections = listOf(VocalSection(0, 300_000, 0.05f))
+        )
+        val mismatched = analysis(3, 120f).copy(
+            beatSections = listOf(BeatSection(0, 300_000, 120f, 0.15f, emptyList())),
+            loudnessSections = listOf(LoudnessSection(0, 300_000, -24f, 0.95f)),
+            vocalSections = listOf(VocalSection(0, 300_000, 0.95f))
+        )
+        val matchScore = AutomixQueueSelector.computeCompatibilityScore(current, matching)
+        val mismatchScore = AutomixQueueSelector.computeCompatibilityScore(current, mismatched)
+        assertTrue("matching=$matchScore should exceed mismatched=$mismatchScore", matchScore > mismatchScore)
+    }
+
+    @Test fun lookaheadAvoidsDeadEndCandidateWhenAnotherHasStrongContinuation() {
+        val queue = (1L..4L).map { song(it) }
+        val analyses = mapOf(
+            1L to analysis(1L, 120f),
+            2L to analysis(2L, 114f), // 5% below 120, far from 126
+            3L to analysis(3L, 126f), // 5% above 120, exact match with track 4
+            4L to analysis(4L, 126f)
+        )
+        val match = AutomixQueueSelector.findBestNextTrack(queue[0], analyses[1L]!!, queue, 0, { analyses[it] })!!
+        assertTrue("Expected one of the 126 BPM pair (3 or 4) over dead-end 2, got ${match.song.id}",
+            match.song.id in setOf(3L, 4L))
+    }
+
+    @Test fun compatibilityScorePrefersMatchingTimbreProfile() {
+        val current = analysis(1, 140f).copy(spectralCentroid = 0.62f, spectralFlatness = 0.32f)
+        val similar = analysis(2, 140f).copy(spectralCentroid = 0.64f, spectralFlatness = 0.33f)
+        val harsh = analysis(3, 140f).copy(spectralCentroid = 0.78f, spectralFlatness = 0.58f)
+        assertTrue(AutomixQueueSelector.computeCompatibilityScore(current, similar) >
+            AutomixQueueSelector.computeCompatibilityScore(current, harsh))
+    }
+
+    @Test fun localBpmIgnoresThreeHalvesAndFourThirdsHarmonicOutliers() {
+        val holywatr = analysis(1, 97.9f).copy(
+            mixOutMs = 151_511L,
+            durationMs = 189_161L,
+            beatSections = listOf(
+                BeatSection(0, 24_000, 98.0f, 0.88f, emptyList()),
+                BeatSection(90_797, 132_412, 97.9f, 0.87f, emptyList()),
+                BeatSection(151_161, 189_160, 147.1f, 0.63f, emptyList())
+            )
+        )
+        assertEquals(97.9f, AutomixQueueSelector.localBpm(holywatr, holywatr.mixOutMs), 0.1f)
+    }
+
 }

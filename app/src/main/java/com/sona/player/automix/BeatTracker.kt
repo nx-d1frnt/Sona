@@ -8,11 +8,49 @@ internal object BeatTracker {
     private const val HOP = 160 // 10 ms at 16 kHz
     private val HANN_WINDOW = DoubleArray(FFT_SIZE) { 0.5 - 0.5 * cos(2 * PI * it / (FFT_SIZE - 1)) }
 
-    fun analyze(window: AudioWindow): BeatSection? {
-        if (window.sampleRate != 16_000 || window.samples.size < 16_000 * 5) return null
-        val (novelty, bassNovelty) = spectralOnsets(window.samples)
+    internal data class WindowTimbre(val centroid: Float, val flatness: Float)
+    internal data class WindowRhythmAndTimbre(val beats: BeatSection?, val timbre: WindowTimbre?)
+    private data class OnsetAndTimbre(val novelty: FloatArray, val bassNovelty: FloatArray, val timbre: WindowTimbre?)
+
+    fun analyze(window: AudioWindow): BeatSection? = analyzeWithTimbre(window).beats
+
+    fun analyzeTimbre(window: AudioWindow): WindowTimbre? {
+        if (window.sampleRate != 16_000 || window.samples.size < FFT_SIZE) return null
+        val samples = window.samples
+        val count = (samples.size - FFT_SIZE) / HOP + 1
+        if (count <= 0) return null
+        val real = DoubleArray(FFT_SIZE)
+        val imaginary = DoubleArray(FFT_SIZE)
+        var centSum = 0.0
+        var flatSum = 0.0
+        var activeFrames = 0
+        for (frame in 0 until count) {
+            var energySum = 0.0
+            for (i in 0 until FFT_SIZE) {
+                val s = samples[frame * HOP + i]
+                energySum += s.toDouble() * s
+                real[i] = s * HANN_WINDOW[i]
+                imaginary[i] = 0.0
+            }
+            if (sqrt(energySum / FFT_SIZE) <= 0.01) continue
+            Fft.transform(real, imaginary)
+            val pair = computeFrameTimbre(real, imaginary)
+            if (pair != null) {
+                centSum += pair.first
+                flatSum += pair.second
+                activeFrames++
+            }
+        }
+        return if (activeFrames > 0) WindowTimbre((centSum / activeFrames).toFloat(), (flatSum / activeFrames).toFloat()) else null
+    }
+
+    fun analyzeWithTimbre(window: AudioWindow): WindowRhythmAndTimbre {
+        if (window.sampleRate != 16_000 || window.samples.size < 16_000 * 5) {
+            return WindowRhythmAndTimbre(null, analyzeTimbre(window))
+        }
+        val (novelty, bassNovelty, timbre) = spectralOnsets(window.samples)
         val n = novelty.size
-        if (n < 500 || (novelty.maxOrNull() ?: 0f) < 0.001f) return null
+        if (n < 500 || (novelty.maxOrNull() ?: 0f) < 0.001f) return WindowRhythmAndTimbre(null, timbre)
 
         // Local adaptive onset subtraction (~0.8s window) so quiet verses/intros are not zeroed by loud choruses.
         val prefix = DoubleArray(n + 1)
@@ -27,7 +65,7 @@ internal object BeatTracker {
             onset[i] = v
             power += v.toDouble() * v
         }
-        if (power <= 1e-8) return null
+        if (power <= 1e-8) return WindowRhythmAndTimbre(null, timbre)
 
         // Harmonic comb autocorrelation (lag, 2*lag, 4*lag) across 70..180 BPM.
         val minLag = 33
@@ -84,7 +122,7 @@ internal object BeatTracker {
         val sortedComb = comb.copyOfRange(minLag, maxLag + 1).sorted()
         val bgMedian = sortedComb[sortedComb.size / 2]
         val prominence = max(0.0, comb[bestLag] - bgMedian)
-        if (comb[bestLag] < 0.14 || prominence < 0.04) return null
+        if (comb[bestLag] < 0.14 || prominence < 0.04) return WindowRhythmAndTimbre(null, timbre)
 
         var periodFrames = bestLag.toDouble()
         if (bestLag > minLag && bestLag < maxLag) {
@@ -148,11 +186,11 @@ internal object BeatTracker {
 
         // Active span pruning avoids penalizing silent intro/outro tails inside decoded windows.
         val active = framesBt.filter { obsS[it] >= 0.12f }
-        if (active.size < 6) return null
+        if (active.size < 6) return WindowRhythmAndTimbre(null, timbre)
         val firstF = active.first()
         val lastF = active.last()
         val spanBeats = framesBt.filter { it in firstF..lastF }
-        if (spanBeats.size < 6) return null
+        if (spanBeats.size < 6) return WindowRhythmAndTimbre(null, timbre)
 
         val validDiffs = ArrayList<Int>()
         for (i in 1 until spanBeats.size) {
@@ -175,7 +213,7 @@ internal object BeatTracker {
         val confidence = ((0.50 * hitRatio + 0.50 * contrast) * sqrt(periodicity)).toFloat().coerceIn(0f, 1f)
 
         val phase = detectDownbeatPhase(finalBeats, onset, bassNovelty, periodMs)
-        return BeatSection(
+        val section = BeatSection(
             window.startMs,
             window.endMs,
             (60_000.0 / periodMs).toFloat(),
@@ -183,6 +221,7 @@ internal object BeatTracker {
             finalBeats.map { window.startMs + it.roundToLong() }.distinct().sorted(),
             downbeatPhase = phase
         )
+        return WindowRhythmAndTimbre(section, timbre)
     }
 
     private fun detectDownbeatPhase(
@@ -218,16 +257,49 @@ internal object BeatTracker {
         return bestPhase
     }
 
-    private fun spectralOnsets(samples: FloatArray): Pair<FloatArray, FloatArray> {
+    private fun computeFrameTimbre(real: DoubleArray, imaginary: DoubleArray): Pair<Double, Double>? {
+        val binHz = 16_000.0 / FFT_SIZE
+        var magSum = 0.0
+        var weightedFreqSum = 0.0
+        var logPowerSum = 0.0
+        var powerSum = 0.0
+        for (bin in 2 until 256) {
+            val re = real[bin]
+            val im = imaginary[bin]
+            val power = re * re + im * im
+            val mag = sqrt(power)
+            magSum += mag
+            weightedFreqSum += mag * bin * binHz
+            if (bin in 8 until 192) {
+                val p = max(power, 1e-12)
+                logPowerSum += ln(p)
+                powerSum += p
+            }
+        }
+        if (magSum <= 1e-12 || powerSum <= 1e-12) return null
+        val centHz = weightedFreqSum / magSum
+        val centNorm = ((ln(max(centHz, 62.5)) - ln(250.0)) / (ln(4500.0) - ln(250.0))).coerceIn(0.0, 1.0)
+        val flat = exp(logPowerSum / 184.0) / (powerSum / 184.0)
+        val flatNorm = (ln(1.0 + flat * 12.0) / ln(13.0)).coerceIn(0.0, 1.0)
+        return centNorm to flatNorm
+    }
+
+    private fun spectralOnsets(samples: FloatArray): OnsetAndTimbre {
         val count = (samples.size - FFT_SIZE) / HOP + 1
         val result = FloatArray(count)
         val bassResult = FloatArray(count)
         val real = DoubleArray(FFT_SIZE)
         val imaginary = DoubleArray(FFT_SIZE)
         val previous = DoubleArray(FFT_SIZE / 2)
+        var centSum = 0.0
+        var flatSum = 0.0
+        var activeFrames = 0
         for (frame in 0 until count) {
+            var energySum = 0.0
             for (i in 0 until FFT_SIZE) {
-                real[i] = samples[frame * HOP + i] * HANN_WINDOW[i]
+                val s = samples[frame * HOP + i]
+                energySum += s.toDouble() * s
+                real[i] = s * HANN_WINDOW[i]
                 imaginary[i] = 0.0
             }
             Fft.transform(real, imaginary)
@@ -245,7 +317,18 @@ internal object BeatTracker {
                 result[frame] = (0.55 * bass + 0.45 * high).toFloat()
                 bassResult[frame] = bass.toFloat()
             }
+            if (sqrt(energySum / FFT_SIZE) > 0.01) {
+                val pair = computeFrameTimbre(real, imaginary)
+                if (pair != null) {
+                    centSum += pair.first
+                    flatSum += pair.second
+                    activeFrames++
+                }
+            }
         }
-        return result to bassResult
+        val timbre = if (activeFrames > 0) {
+            WindowTimbre((centSum / activeFrames).toFloat(), (flatSum / activeFrames).toFloat())
+        } else null
+        return OnsetAndTimbre(result, bassResult, timbre)
     }
 }

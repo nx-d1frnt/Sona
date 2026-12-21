@@ -2,6 +2,7 @@ package com.sona.player.automix
 
 import com.sona.player.data.model.Song
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -116,7 +117,16 @@ object AutomixQueueSelector {
                 val quality = TransitionQualityEvaluator.evaluate(currentAnalysis, candidate.analysis, plan, preferences)
                 val confidence = quality.confidencePercent / 100f
                 val planScore = quality.scorePercent / 100f * (0.65f + confidence * 0.35f)
-                candidate.copy(selectionScore = candidate.selectionScore + planScore * 0.6f)
+                val lookaheadBonus = if (candidates.size > 1) {
+                    val candOutBpm = localBpm(candidate.analysis, candidate.analysis.mixOutMs)
+                    val bestContinuation = candidates.asSequence()
+                        .filter { it.index != candidate.index }
+                        .maxOfOrNull { other ->
+                            computeCompatibilityScore(candidate.analysis, other.analysis, candOutBpm, preferences)
+                        }
+                    if (bestContinuation != null) (bestContinuation - 0.5f) * 0.12f else 0f
+                } else 0f
+                candidate.copy(selectionScore = candidate.selectionScore + planScore * 0.6f + lookaheadBonus)
             }
         val chosen = if (plannedCandidates.isNotEmpty()) {
             val maxSel = plannedCandidates.maxOf { it.selectionScore }
@@ -225,6 +235,15 @@ object AutomixQueueSelector {
         return cleaned
     }
 
+    internal fun isMetricalHarmonicOutlier(sectionBpm: Float, trackBpm: Float): Boolean {
+        if (!sectionBpm.isFinite() || !trackBpm.isFinite() || sectionBpm <= 0f || trackBpm <= 0f) return false
+        val ratio = sectionBpm / trackBpm
+        return abs(ratio - 2f / 3f) <= 0.05f ||
+            abs(ratio - 3f / 4f) <= 0.05f ||
+            abs(ratio - 4f / 3f) <= 0.05f ||
+            abs(ratio - 3f / 2f) <= 0.05f
+    }
+
     /**
      * Tempo measured where the mix actually happens (outgoing exit / incoming entry), falling back
      * to the nearest confident beat section and finally the whole-track estimate.
@@ -238,6 +257,7 @@ object AutomixQueueSelector {
         for (section in track.beatSections) {
             val bpm = section.bpm
             if (!bpm.isFinite() || bpm <= 0f) continue
+            if (isMetricalHarmonicOutlier(bpm, track.bpm)) continue
             val conf = section.confidence
             if (conf >= 0.45f && positionMs in section.startMs..section.endMs) {
                 if (conf > bestInsideConf) {
@@ -260,6 +280,29 @@ object AutomixQueueSelector {
     private const val TEMPO_WEIGHT = 0.58f
     private const val ENERGY_WEIGHT = 0.24f
     private const val KEY_WEIGHT = 0.18f
+    private const val RHYTHM_WEIGHT = 0.08f
+    private const val VOCAL_WEIGHT = 0.06f
+    private const val DYNAMICS_WEIGHT = 0.06f
+    private const val TIMBRE_WEIGHT = 0.12f
+
+    private fun localBeatConfidence(track: TrackAnalysis, posMs: Long): Float? {
+        val covering = track.beatSections.filter { posMs in it.startMs..it.endMs }
+        return if (covering.isNotEmpty()) covering.maxOf { it.confidence }
+        else track.beatSections.maxOfOrNull { it.confidence }
+    }
+
+    private fun crestFactorDb(track: TrackAnalysis): Float? {
+        var sum = 0.0
+        var count = 0
+        for (section in track.loudnessSections) {
+            if (!section.lufs.isFinite() || section.lufs < -55f ||
+                !section.samplePeak.isFinite() || section.samplePeak <= 0f
+            ) continue
+            sum += 20.0 * log10(section.samplePeak.toDouble()) - section.lufs
+            count++
+        }
+        return if (count > 0) (sum / count).toFloat() else null
+    }
 
     fun computeCompatibilityScore(
         current: TrackAnalysis,
@@ -295,9 +338,37 @@ object AutomixQueueSelector {
         val keyWeight = if (preferences.harmonicMixingStrict && keyA != null && keyB != null) KEY_WEIGHT * minOf(keyA.confidence, keyB.confidence) else 0f
         val keyScore = if (keyA != null && keyB != null) MusicalKey.compatibility(keyA, keyB) else 0f
 
+        val confA = localBeatConfidence(current, current.mixOutMs)
+        val confB = localBeatConfidence(candidate, candidate.cueInMs)
+        val rhythmWeight = if (confA != null && confB != null) RHYTHM_WEIGHT else 0f
+        val rhythmScore = if (confA != null && confB != null) (1f - abs(confA - confB)).coerceIn(0.2f, 1f) else 0f
+
+        val vocA = current.vocalActivityRatio
+        val vocB = candidate.vocalActivityRatio
+        val vocalWeight = if (preferences.avoidVocalClash && vocA != null && vocB != null) VOCAL_WEIGHT else 0f
+        val vocalScore = if (vocA != null && vocB != null) (1f - abs(vocA - vocB).toFloat()).coerceIn(0.3f, 1f) else 0f
+
+        val crestA = crestFactorDb(current)
+        val crestB = crestFactorDb(candidate)
+        val dynamicsWeight = if (crestA != null && crestB != null) DYNAMICS_WEIGHT else 0f
+        val dynamicsScore = if (crestA != null && crestB != null) (1f - abs(crestA - crestB) / 14f).coerceIn(0.25f, 1f) else 0f
+
+        val timbreWeight = if (current.hasTimbre && candidate.hasTimbre) TIMBRE_WEIGHT else 0f
+        val timbreScore = if (current.hasTimbre && candidate.hasTimbre) {
+            val timbreDist = 0.55f * abs(current.spectralCentroid - candidate.spectralCentroid) +
+                0.45f * abs(current.spectralFlatness - candidate.spectralFlatness)
+            (1f - timbreDist * 1.8f).coerceIn(0.15f, 1f)
+        } else 0f
+
         val energyWeight = if (preferences.energyMatching) ENERGY_WEIGHT else 0f
-        return ((tempoScore * TEMPO_WEIGHT + energyScore * energyWeight + keyScore * keyWeight) /
-            (TEMPO_WEIGHT + energyWeight + keyWeight)).coerceIn(0f, 1f)
+        val totalWeight = TEMPO_WEIGHT + energyWeight + keyWeight + rhythmWeight + vocalWeight + dynamicsWeight + timbreWeight
+        return ((tempoScore * TEMPO_WEIGHT +
+            energyScore * energyWeight +
+            keyScore * keyWeight +
+            rhythmScore * rhythmWeight +
+            vocalScore * vocalWeight +
+            dynamicsScore * dynamicsWeight +
+            timbreScore * timbreWeight) / totalWeight).coerceIn(0f, 1f)
     }
 
     /**
