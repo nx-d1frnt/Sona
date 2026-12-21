@@ -87,19 +87,22 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -130,11 +133,20 @@ import com.sona.player.ui.theme.ArtworkPalette
 import com.sona.player.ui.theme.LocalExpressiveAnimations
 import com.sona.player.ui.theme.SonaMotion
 import com.sona.player.ui.theme.rememberArtworkPalette
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal fun computeCoverParallaxBias(progress: Float): Float {
     if (!progress.isFinite()) return -0.85f
     return -0.85f + 1.70f * progress.coerceIn(0f, 1f)
+}
+
+internal fun computeCoverParallaxTranslationX(
+    progress: Float,
+    maxShiftPx: Float
+): Float {
+    if (!maxShiftPx.isFinite() || maxShiftPx <= 0f) return 0f
+    return -computeCoverParallaxBias(progress) * maxShiftPx
 }
 
 internal fun computeCoverKenBurnsScale(progress: Float): Float {
@@ -852,29 +864,69 @@ private fun MotionCoverImage(
     baseScale: Float,
     modifier: Modifier = Modifier
 ) {
-    val alignment = when (coverMotion) {
-        PlayerCoverMotion.PROGRESS_PARALLAX -> BiasAlignment(
-            horizontalBias = computeCoverParallaxBias(coverProgress()),
-            verticalBias = 0f
-        )
-        PlayerCoverMotion.STATIC, PlayerCoverMotion.KEN_BURNS -> Alignment.Center
-    }
-    AsyncImage(
-        model = albumArtUri,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        alignment = alignment,
-        modifier = modifier.graphicsLayer {
-            val motionScale = if (coverMotion == PlayerCoverMotion.KEN_BURNS) {
-                computeCoverKenBurnsScale(coverProgress())
-            } else {
-                1f
+    var imageSize by remember(albumArtUri) { mutableStateOf(Size.Unspecified) }
+
+    Box(modifier = modifier.clipToBounds()) {
+        AsyncImage(
+            model = albumArtUri,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            onSuccess = { state ->
+                val drawable = state.result.drawable
+                if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                    imageSize = Size(
+                        drawable.intrinsicWidth.toFloat(),
+                        drawable.intrinsicHeight.toFloat()
+                    )
+                }
+            },
+            modifier = Modifier.layout { measurable, constraints ->
+                val containerW = constraints.maxWidth
+                val containerH = constraints.maxHeight
+                val useParallaxLayout = coverMotion == PlayerCoverMotion.PROGRESS_PARALLAX &&
+                    constraints.hasBoundedWidth && constraints.hasBoundedHeight &&
+                    imageSize != Size.Unspecified && imageSize.width > 0f && imageSize.height > 0f
+
+                val (childConstraints, maxShiftPx) = if (useParallaxLayout) {
+                    val cropScale = maxOf(
+                        containerW.toFloat() / imageSize.width,
+                        containerH.toFloat() / imageSize.height
+                    )
+                    val drawnW = ceil(imageSize.width * cropScale).toInt().coerceAtLeast(containerW)
+                    val drawnH = ceil(imageSize.height * cropScale).toInt().coerceAtLeast(containerH)
+                    Constraints.fixed(drawnW, drawnH) to ((drawnW - containerW) / 2f).coerceAtLeast(0f)
+                } else {
+                    constraints to 0f
+                }
+
+                val placeable = measurable.measure(childConstraints)
+                val layoutW = if (constraints.hasBoundedWidth) containerW else placeable.width
+                val layoutH = if (constraints.hasBoundedHeight) containerH else placeable.height
+                val offsetX = (layoutW - placeable.width) / 2
+                val offsetY = (layoutH - placeable.height) / 2
+
+                layout(layoutW, layoutH) {
+                    // Read progress in the layer block so parallax runs on the GPU with sub-pixel precision.
+                    placeable.placeWithLayer(offsetX, offsetY) {
+                        val motionScale = if (coverMotion == PlayerCoverMotion.KEN_BURNS) {
+                            computeCoverKenBurnsScale(coverProgress())
+                        } else {
+                            1f
+                        }
+                        val totalScale = baseScale * motionScale
+                        scaleX = totalScale
+                        scaleY = totalScale
+                        translationX = if (coverMotion == PlayerCoverMotion.PROGRESS_PARALLAX) {
+                            computeCoverParallaxTranslationX(coverProgress(), maxShiftPx)
+                        } else {
+                            0f
+                        }
+                    }
+                }
             }
-            val totalScale = baseScale * motionScale
-            scaleX = totalScale
-            scaleY = totalScale
-        }
-    )
+        )
+    }
 }
 
 @Composable

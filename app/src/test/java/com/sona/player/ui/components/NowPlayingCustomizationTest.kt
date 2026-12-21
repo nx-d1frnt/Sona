@@ -22,6 +22,16 @@ class NowPlayingCustomizationTest {
     }
 
     @Test
+    fun parallaxTranslationX_mapsLeftToRightAndHandlesInvalidShift() {
+        assertEquals(85f, computeCoverParallaxTranslationX(0f, 100f), 1e-4f)
+        assertEquals(0f, computeCoverParallaxTranslationX(0.5f, 100f), 1e-4f)
+        assertEquals(-85f, computeCoverParallaxTranslationX(1f, 100f), 1e-4f)
+        assertEquals(0f, computeCoverParallaxTranslationX(0.5f, 0f), 1e-4f)
+        assertEquals(0f, computeCoverParallaxTranslationX(0.2f, -10f), 1e-4f)
+        assertEquals(0f, computeCoverParallaxTranslationX(0.2f, Float.NaN), 1e-4f)
+    }
+
+    @Test
     fun kenBurnsScale_interpolatesAndClamps() {
         assertEquals(1.0f, computeCoverKenBurnsScale(0f), 1e-4f)
         assertEquals(1.08f, computeCoverKenBurnsScale(0.5f), 1e-4f)
