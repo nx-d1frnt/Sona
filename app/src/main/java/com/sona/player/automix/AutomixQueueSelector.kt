@@ -286,9 +286,16 @@ object AutomixQueueSelector {
     private const val TIMBRE_WEIGHT = 0.12f
 
     private fun localBeatConfidence(track: TrackAnalysis, posMs: Long): Float? {
-        val covering = track.beatSections.filter { posMs in it.startMs..it.endMs }
-        return if (covering.isNotEmpty()) covering.maxOf { it.confidence }
-        else track.beatSections.maxOfOrNull { it.confidence }
+        var bestCovering: Float? = null
+        var bestOverall: Float? = null
+        for (section in track.beatSections) {
+            val c = section.confidence
+            if (bestOverall == null || c > bestOverall) bestOverall = c
+            if (posMs in section.startMs..section.endMs && (bestCovering == null || c > bestCovering)) {
+                bestCovering = c
+            }
+        }
+        return bestCovering ?: bestOverall
     }
 
     private fun crestFactorDb(track: TrackAnalysis): Float? {
