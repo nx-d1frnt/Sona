@@ -123,7 +123,7 @@ fun HomeScreen(
         ) {
             Text(
                 text = stringResource(greeting),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground
             )
