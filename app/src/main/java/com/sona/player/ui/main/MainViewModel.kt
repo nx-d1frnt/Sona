@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface LibraryUiState {
     data object Loading : LibraryUiState
@@ -592,15 +593,21 @@ class MainViewModel(
     fun startSmartMix(seedSong: Song) {
         closeTrackOptions()
         viewModelScope.launch {
-            val mix = SmartMixGenerator.generateSeedMix(
-                seedSong = seedSong,
-                allSongs = _rawSongs.value,
-                analysisProvider = { playerManager.getCachedAnalysis(it) },
-                playStats = playStats.value,
-                maxTracks = settings.value.automixPlaylistSize,
-                preferences = settings.value.automixPreferences(),
-                dayEpoch = SmartMixGenerator.currentDayEpoch()
-            )
+            val allSongs = _rawSongs.value
+            val stats = playStats.value
+            val userSettings = settings.value
+            val dayEpoch = SmartMixGenerator.currentDayEpoch()
+            val mix = withContext(Dispatchers.Default) {
+                SmartMixGenerator.generateSeedMix(
+                    seedSong = seedSong,
+                    allSongs = allSongs,
+                    analysisProvider = { playerManager.getCachedAnalysis(it) },
+                    playStats = stats,
+                    maxTracks = userSettings.automixPlaylistSize,
+                    preferences = userSettings.automixPreferences(),
+                    dayEpoch = dayEpoch
+                )
+            }
             triggerMicroAnalysisIfNeeded(mix.size)
             playerManager.setAutomixMode(AutomixMode.AUTO_DJ)
             playerManager.setShuffleMode(ShuffleMode.OFF)
