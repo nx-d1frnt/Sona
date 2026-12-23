@@ -249,6 +249,7 @@ class SingleAudioTrackMixer(
     private var scratchShorts = ShortArray(MIX_BLOCK_FRAMES * CHANNEL_COUNT)
     private var limiterGain = 1f
     private val limiterRelease = (1.0 - exp(-1.0 / (SAMPLE_RATE * 0.12))).toFloat()
+    val masterEffects = MasterAudioEffectsProcessor(SAMPLE_RATE.toFloat())
 
     val currentFrame: Long
         get() = mixerFrameCount
@@ -318,6 +319,8 @@ class SingleAudioTrackMixer(
                 ch.addPlayedFrames(consumed, ch.speed)
             }
         }
+
+        masterEffects.processBlock(mixL, mixR, blockFrames)
 
         var o = 0
         for (i in 0 until blockFrames) {

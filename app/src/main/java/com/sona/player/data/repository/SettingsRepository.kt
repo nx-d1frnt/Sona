@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -22,6 +23,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.sona.player.analysis.AutoAnalysisScheduler
+import com.sona.player.playback.AudioEffectsConfig
+import com.sona.player.playback.EqPreset
+import com.sona.player.playback.ReplayGainMode
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "sona_user_settings")
@@ -70,6 +74,17 @@ data class UserSettings(
     val gaplessPlayback: Boolean = true,
     val audioFocusDucking: Boolean = true,
     val pauseOnHeadsetDisconnect: Boolean = true,
+    val skipSilence: Boolean = false,
+    val standardCrossfadeSeconds: Int = 0,
+    val replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
+    val replayGainPreampDb: Float = 0f,
+    val eqEnabled: Boolean = false,
+    val eqPreset: EqPreset = EqPreset.FLAT,
+    val eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val bassBoostPercent: Int = 0,
+    val virtualizerPercent: Int = 0,
+    val channelBalance: Float = 0f,
+    val forceMono: Boolean = false,
 
     // Appearance & Theme settings
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -88,7 +103,17 @@ data class UserSettings(
 
     // Onboarding
     val dismissedAnalysisBanner: Boolean = false
-)
+) {
+    fun audioEffectsConfig(): AudioEffectsConfig = AudioEffectsConfig(
+        eqEnabled = eqEnabled,
+        eqPreset = eqPreset,
+        eqBandsDb = eqBandsDb,
+        bassBoostPercent = bassBoostPercent,
+        virtualizerPercent = virtualizerPercent,
+        channelBalance = channelBalance,
+        forceMono = forceMono
+    )
+}
 
 class SettingsRepository(private val context: Context) {
 
@@ -108,6 +133,17 @@ class SettingsRepository(private val context: Context) {
         val GAPLESS_PLAYBACK = booleanPreferencesKey("audio_gapless_playback")
         val AUDIO_FOCUS_DUCKING = booleanPreferencesKey("audio_focus_ducking")
         val PAUSE_ON_HEADSET_DISCONNECT = booleanPreferencesKey("audio_pause_on_headset_disconnect")
+        val SKIP_SILENCE = booleanPreferencesKey("audio_skip_silence")
+        val STANDARD_CROSSFADE_SECONDS = intPreferencesKey("audio_standard_crossfade_seconds")
+        val REPLAYGAIN_MODE = stringPreferencesKey("audio_replaygain_mode")
+        val REPLAYGAIN_PREAMP_DB = floatPreferencesKey("audio_replaygain_preamp_db")
+        val EQ_ENABLED = booleanPreferencesKey("audio_eq_enabled")
+        val EQ_PRESET = stringPreferencesKey("audio_eq_preset")
+        val EQ_BANDS_DB = stringPreferencesKey("audio_eq_bands_db")
+        val BASS_BOOST_PERCENT = intPreferencesKey("audio_bass_boost_percent")
+        val VIRTUALIZER_PERCENT = intPreferencesKey("audio_virtualizer_percent")
+        val CHANNEL_BALANCE = floatPreferencesKey("audio_channel_balance")
+        val FORCE_MONO = booleanPreferencesKey("audio_force_mono")
 
         val THEME_MODE = stringPreferencesKey("appearance_theme_mode")
         val USE_DYNAMIC_MONET = booleanPreferencesKey("appearance_use_dynamic_monet")
@@ -148,6 +184,13 @@ class SettingsRepository(private val context: Context) {
             val playerCoverMotion = enumOrDefault(prefs[PreferencesKeys.PLAYER_COVER_MOTION], PlayerCoverMotion.STATIC)
             val playerBackdropStyle = enumOrDefault(prefs[PreferencesKeys.PLAYER_BACKDROP_STYLE], PlayerBackdropStyle.PROGRESSIVE_BLUR)
             val playerProgressStyle = enumOrDefault(prefs[PreferencesKeys.PLAYER_PROGRESS_STYLE], PlayerProgressStyle.WAVE)
+            val replayGainMode = enumOrDefault(prefs[PreferencesKeys.REPLAYGAIN_MODE], ReplayGainMode.OFF)
+            val eqPreset = enumOrDefault(prefs[PreferencesKeys.EQ_PRESET], EqPreset.FLAT)
+            val eqBands = prefs[PreferencesKeys.EQ_BANDS_DB]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toFloatOrNull()?.takeIf(Float::isFinite)?.coerceIn(EqPreset.MIN_DB, EqPreset.MAX_DB) }
+                ?.takeIf { it.size == 5 }
+                ?: eqPreset.gainsDb.toList()
 
             UserSettings(
                 transitionDurationSeconds = prefs[PreferencesKeys.TRANSITION_DURATION] ?: 8,
@@ -161,6 +204,17 @@ class SettingsRepository(private val context: Context) {
                 gaplessPlayback = prefs[PreferencesKeys.GAPLESS_PLAYBACK] ?: true,
                 audioFocusDucking = prefs[PreferencesKeys.AUDIO_FOCUS_DUCKING] ?: true,
                 pauseOnHeadsetDisconnect = prefs[PreferencesKeys.PAUSE_ON_HEADSET_DISCONNECT] ?: true,
+                skipSilence = prefs[PreferencesKeys.SKIP_SILENCE] ?: false,
+                standardCrossfadeSeconds = (prefs[PreferencesKeys.STANDARD_CROSSFADE_SECONDS] ?: 0).coerceIn(0, 12),
+                replayGainMode = replayGainMode,
+                replayGainPreampDb = (prefs[PreferencesKeys.REPLAYGAIN_PREAMP_DB] ?: 0f).coerceIn(-12f, 12f),
+                eqEnabled = prefs[PreferencesKeys.EQ_ENABLED] ?: false,
+                eqPreset = eqPreset,
+                eqBandsDb = eqBands,
+                bassBoostPercent = (prefs[PreferencesKeys.BASS_BOOST_PERCENT] ?: 0).coerceIn(0, 100),
+                virtualizerPercent = (prefs[PreferencesKeys.VIRTUALIZER_PERCENT] ?: 0).coerceIn(0, 100),
+                channelBalance = (prefs[PreferencesKeys.CHANNEL_BALANCE] ?: 0f).coerceIn(-1f, 1f),
+                forceMono = prefs[PreferencesKeys.FORCE_MONO] ?: false,
                 themeMode = themeMode,
                 useDynamicMonet = prefs[PreferencesKeys.USE_DYNAMIC_MONET] ?: true,
                 useArtworkPalette = prefs[PreferencesKeys.USE_ARTWORK_PALETTE] ?: true,
@@ -291,6 +345,106 @@ class SettingsRepository(private val context: Context) {
         scope.launch {
             context.dataStore.edit { prefs ->
                 prefs[PreferencesKeys.PAUSE_ON_HEADSET_DISCONNECT] = enabled
+            }
+        }
+    }
+
+    fun updateSkipSilence(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.SKIP_SILENCE] = enabled
+            }
+        }
+    }
+
+    fun updateStandardCrossfadeSeconds(seconds: Int) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.STANDARD_CROSSFADE_SECONDS] = seconds.coerceIn(0, 12)
+            }
+        }
+    }
+
+    fun updateReplayGainMode(mode: ReplayGainMode) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.REPLAYGAIN_MODE] = mode.name
+            }
+        }
+    }
+
+    fun updateReplayGainPreampDb(preampDb: Float) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.REPLAYGAIN_PREAMP_DB] = preampDb.coerceIn(-12f, 12f)
+            }
+        }
+    }
+
+    fun updateEqEnabled(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.EQ_ENABLED] = enabled
+            }
+        }
+    }
+
+    fun updateEqPreset(preset: EqPreset) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.EQ_PRESET] = preset.name
+                if (preset != EqPreset.CUSTOM) {
+                    prefs[PreferencesKeys.EQ_BANDS_DB] = preset.gainsDb.joinToString(",")
+                }
+            }
+        }
+    }
+
+    fun updateEqBand(index: Int, gainDb: Float) {
+        if (index !in 0..4) return
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                val current = prefs[PreferencesKeys.EQ_BANDS_DB]
+                    ?.split(",")
+                    ?.mapNotNull { it.trim().toFloatOrNull() }
+                    ?.takeIf { it.size == 5 }
+                    ?.toMutableList()
+                    ?: MutableList(5) { 0f }
+                current[index] = gainDb.coerceIn(EqPreset.MIN_DB, EqPreset.MAX_DB)
+                prefs[PreferencesKeys.EQ_PRESET] = EqPreset.CUSTOM.name
+                prefs[PreferencesKeys.EQ_BANDS_DB] = current.joinToString(",")
+            }
+        }
+    }
+
+    fun updateBassBoostPercent(percent: Int) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.BASS_BOOST_PERCENT] = percent.coerceIn(0, 100)
+            }
+        }
+    }
+
+    fun updateVirtualizerPercent(percent: Int) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.VIRTUALIZER_PERCENT] = percent.coerceIn(0, 100)
+            }
+        }
+    }
+
+    fun updateChannelBalance(balance: Float) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.CHANNEL_BALANCE] = balance.coerceIn(-1f, 1f)
+            }
+        }
+    }
+
+    fun updateForceMono(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.FORCE_MONO] = enabled
             }
         }
     }

@@ -60,6 +60,10 @@ class MusicPlayerManager(private val context: Context) {
         engine.playQueue(songs, startIndex, playlistConfig)
     }
 
+    fun restorePlaybackState(librarySongs: List<Song>) {
+        engine.restorePlaybackState(librarySongs)
+    }
+
     fun updateActivePlaylistConfig(playlistId: Long, config: PlaylistPlaybackConfig) {
         engine.updateActivePlaylistConfig(playlistId, config)
     }

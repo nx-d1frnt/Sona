@@ -64,6 +64,17 @@ fun SettingsScreen(
     onUpdateGaplessPlayback: (Boolean) -> Unit,
     onUpdateAudioFocusDucking: (Boolean) -> Unit,
     onUpdatePauseOnHeadsetDisconnect: (Boolean) -> Unit,
+    onUpdateSkipSilence: (Boolean) -> Unit = {},
+    onUpdateStandardCrossfadeSeconds: (Int) -> Unit = {},
+    onUpdateReplayGainMode: (com.sona.player.playback.ReplayGainMode) -> Unit = {},
+    onUpdateReplayGainPreampDb: (Float) -> Unit = {},
+    onUpdateEqEnabled: (Boolean) -> Unit = {},
+    onUpdateEqPreset: (com.sona.player.playback.EqPreset) -> Unit = {},
+    onUpdateEqBand: (Int, Float) -> Unit = { _, _ -> },
+    onUpdateBassBoostPercent: (Int) -> Unit = {},
+    onUpdateVirtualizerPercent: (Int) -> Unit = {},
+    onUpdateChannelBalance: (Float) -> Unit = {},
+    onUpdateForceMono: (Boolean) -> Unit = {},
     onUpdateThemeMode: (ThemeMode) -> Unit,
     onUpdateUseDynamicMonet: (Boolean) -> Unit,
     onUpdateUseArtworkPalette: (Boolean) -> Unit,
@@ -205,7 +216,18 @@ fun SettingsScreen(
                                 settings = settings,
                                 onUpdateGaplessPlayback = onUpdateGaplessPlayback,
                                 onUpdateAudioFocusDucking = onUpdateAudioFocusDucking,
-                                onUpdatePauseOnHeadsetDisconnect = onUpdatePauseOnHeadsetDisconnect
+                                onUpdatePauseOnHeadsetDisconnect = onUpdatePauseOnHeadsetDisconnect,
+                                onUpdateSkipSilence = onUpdateSkipSilence,
+                                onUpdateStandardCrossfadeSeconds = onUpdateStandardCrossfadeSeconds,
+                                onUpdateReplayGainMode = onUpdateReplayGainMode,
+                                onUpdateReplayGainPreampDb = onUpdateReplayGainPreampDb,
+                                onUpdateEqEnabled = onUpdateEqEnabled,
+                                onUpdateEqPreset = onUpdateEqPreset,
+                                onUpdateEqBand = onUpdateEqBand,
+                                onUpdateBassBoostPercent = onUpdateBassBoostPercent,
+                                onUpdateVirtualizerPercent = onUpdateVirtualizerPercent,
+                                onUpdateChannelBalance = onUpdateChannelBalance,
+                                onUpdateForceMono = onUpdateForceMono
                             )
                         }
                         SettingsDestination.APPEARANCE -> {

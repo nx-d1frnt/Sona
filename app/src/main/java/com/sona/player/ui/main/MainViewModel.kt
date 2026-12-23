@@ -449,6 +449,17 @@ class MainViewModel(
     fun updateGaplessPlayback(enabled: Boolean) = settingsRepository.updateGaplessPlayback(enabled)
     fun updateAudioFocusDucking(enabled: Boolean) = settingsRepository.updateAudioFocusDucking(enabled)
     fun updatePauseOnHeadsetDisconnect(enabled: Boolean) = settingsRepository.updatePauseOnHeadsetDisconnect(enabled)
+    fun updateSkipSilence(enabled: Boolean) = settingsRepository.updateSkipSilence(enabled)
+    fun updateStandardCrossfadeSeconds(seconds: Int) = settingsRepository.updateStandardCrossfadeSeconds(seconds)
+    fun updateReplayGainMode(mode: com.sona.player.playback.ReplayGainMode) = settingsRepository.updateReplayGainMode(mode)
+    fun updateReplayGainPreampDb(preampDb: Float) = settingsRepository.updateReplayGainPreampDb(preampDb)
+    fun updateEqEnabled(enabled: Boolean) = settingsRepository.updateEqEnabled(enabled)
+    fun updateEqPreset(preset: com.sona.player.playback.EqPreset) = settingsRepository.updateEqPreset(preset)
+    fun updateEqBand(index: Int, gainDb: Float) = settingsRepository.updateEqBand(index, gainDb)
+    fun updateBassBoostPercent(percent: Int) = settingsRepository.updateBassBoostPercent(percent)
+    fun updateVirtualizerPercent(percent: Int) = settingsRepository.updateVirtualizerPercent(percent)
+    fun updateChannelBalance(balance: Float) = settingsRepository.updateChannelBalance(balance)
+    fun updateForceMono(enabled: Boolean) = settingsRepository.updateForceMono(enabled)
     fun updateThemeMode(mode: ThemeMode) = settingsRepository.updateThemeMode(mode)
     fun updateUseDynamicMonet(enabled: Boolean) = settingsRepository.updateUseDynamicMonet(enabled)
     fun updateUseArtworkPalette(enabled: Boolean) = settingsRepository.updateUseArtworkPalette(enabled)
@@ -540,6 +551,7 @@ class MainViewModel(
             val songs = repository.getSongs()
             _rawSongs.value = songs
             _isLoading.value = false
+            playerManager.restorePlaybackState(songs)
             userLibraryRepository.refreshAll()
         }
     }

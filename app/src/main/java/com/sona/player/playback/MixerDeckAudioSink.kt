@@ -12,6 +12,7 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import com.sona.player.automix.AutomixEqAudioProcessor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -39,6 +40,7 @@ class MixerDeckAudioSink(
     private var inputPcmEncoding = C.ENCODING_PCM_16BIT
 
     private val sonic = SonicAudioProcessor()
+    private val silenceSkipper = SilenceSkippingAudioProcessor()
     private var appliedSpeed = 1f
     private var appliedPitch = 1f
     private var sonicActive = false
@@ -93,6 +95,16 @@ class MixerDeckAudioSink(
         appliedPitch = playbackParameters.pitch
         pendingSonicUpdate = false
         configureSonic()
+
+        silenceSkipper.setEnabled(skipSilenceEnabled)
+        silenceSkipper.configure(
+            AudioProcessor.AudioFormat(
+                inputSampleRate,
+                SingleAudioTrackMixer.CHANNEL_COUNT,
+                C.ENCODING_PCM_16BIT
+            )
+        )
+        silenceSkipper.flush()
 
         eqProcessor.configure(
             AudioProcessor.AudioFormat(
@@ -173,7 +185,10 @@ class MixerDeckAudioSink(
         }
 
         val stereoInput = normalizeToStereoPcm16(buffer, inFrames)
-        if (sonicActive) {
+        if (skipSilenceEnabled) {
+            silenceSkipper.queueInput(stereoInput)
+            drainSilenceSkipper()
+        } else if (sonicActive) {
             sonic.queueInput(stereoInput)
             drainSonicIntoEq()
         } else {
@@ -183,6 +198,20 @@ class MixerDeckAudioSink(
 
         buffer.position(buffer.limit())
         return true
+    }
+
+    private fun drainSilenceSkipper() {
+        while (true) {
+            val out = silenceSkipper.output
+            if (!out.hasRemaining()) break
+            if (sonicActive) {
+                sonic.queueInput(out)
+                drainSonicIntoEq()
+            } else {
+                eqProcessor.queueInput(out)
+                drainEqToChannel()
+            }
+        }
     }
 
     private fun normalizeToStereoPcm16(src: ByteBuffer, inFrames: Int): ByteBuffer {
@@ -304,6 +333,10 @@ class MixerDeckAudioSink(
         if (!configured) return
         if (!inputEnded) {
             inputEnded = true
+            if (skipSilenceEnabled) {
+                silenceSkipper.queueEndOfStream()
+                drainSilenceSkipper()
+            }
             if (sonicActive) {
                 sonic.queueEndOfStream()
                 drainSonicIntoEq()
@@ -336,6 +369,7 @@ class MixerDeckAudioSink(
 
     override fun setSkipSilenceEnabled(skipSilenceEnabled: Boolean) {
         this.skipSilenceEnabled = skipSilenceEnabled
+        silenceSkipper.setEnabled(skipSilenceEnabled)
     }
 
     override fun getSkipSilenceEnabled(): Boolean = skipSilenceEnabled
@@ -379,11 +413,13 @@ class MixerDeckAudioSink(
         } else {
             sonic.flush()
         }
+        silenceSkipper.flush()
         eqProcessor.flush()
     }
 
     override fun reset() {
         flush()
+        silenceSkipper.reset()
         sonic.reset()
         eqProcessor.reset()
         channel.setPlaying(false)
