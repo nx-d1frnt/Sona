@@ -83,6 +83,7 @@ private val LightColorScheme = lightColorScheme(
 @Composable
 fun SonaTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    amoledDarkMode: Boolean = false,
     dynamicColor: Boolean = true,
     useArtworkPalette: Boolean = true,
     expressiveAnimations: Boolean = true,
@@ -94,13 +95,25 @@ fun SonaTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme = when {
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
+    }
+
+    val colorScheme = if (darkTheme && amoledDarkMode) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0A0A0C),
+            surfaceContainer = Color(0xFF121216)
+        )
+    } else {
+        baseScheme
     }
 
     val view = LocalView.current

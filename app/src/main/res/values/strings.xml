@@ -558,4 +558,16 @@
     <string name="playlist_import_m3u_error">Could not read playlist file</string>
     <string name="playlist_export_m3u_success">Exported %1$s</string>
     <string name="playlist_export_m3u_error">Could not export playlist</string>
+    <string name="settings_appearance_amoled_title">AMOLED pure black</string>
+    <string name="settings_appearance_amoled_desc">Use true #000000 backgrounds in dark mode</string>
+    <string name="settings_audio_scrobble_title">Scrobbling broadcasts</string>
+    <string name="settings_audio_scrobble_desc">Share playback metadata with Pano Scrobbler, Last.fm, and compatible apps</string>
+    <string name="sort_album_asc">Album (A–Z)</string>
+    <string name="sort_year_desc">Year (Newest)</string>
+    <string name="sort_year_asc">Year (Oldest)</string>
+    <string name="sort_track_number_asc">Track number</string>
+    <string name="sort_play_count_desc">Most played</string>
+    <string name="sort_random">Random</string>
+    <string name="tab_folders">Folders</string>
+    <string name="folders_empty">No folders found</string>
 </resources>

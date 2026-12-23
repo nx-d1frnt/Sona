@@ -130,6 +130,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     @Volatile private var hasRestoredState = false
     @Volatile private var lastPersistedAtMs = 0L
     @Volatile private var standardCrossfadeSeconds = 0
+    @Volatile private var scrobbleBroadcastsEnabled = false
     @Volatile private var replayGainMode = ReplayGainMode.OFF
     @Volatile private var replayGainPreampDb = 0f
     private val songFilePathMap = java.util.concurrent.ConcurrentHashMap<Long, String>()
@@ -395,6 +396,31 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             SettingsRepository.getInstance(context).settingsFlow.map { it.standardCrossfadeSeconds }
                 .distinctUntilChanged().collectLatest { seconds ->
                     standardCrossfadeSeconds = seconds.coerceIn(0, 12)
+                }
+        }
+        scope.launch {
+            SettingsRepository.getInstance(context).settingsFlow.map { it.scrobbleBroadcasts }
+                .distinctUntilChanged().collectLatest { enabled ->
+                    scrobbleBroadcastsEnabled = enabled
+                }
+        }
+        scope.launch {
+            var lastSongId: Long? = null
+            var lastPlaying: Boolean? = null
+            _playerState.map { Triple(it.currentSong, it.isPlaying, it.currentPositionMs) }
+                .distinctUntilChanged { a, b -> a.first?.id == b.first?.id && a.second == b.second }
+                .collectLatest { (song, isPlaying, posMs) ->
+                    if (song == null || !scrobbleBroadcastsEnabled) {
+                        lastSongId = song?.id
+                        lastPlaying = isPlaying
+                        return@collectLatest
+                    }
+                    val metaChanged = song.id != lastSongId
+                    if (metaChanged || isPlaying != lastPlaying) {
+                        lastSongId = song.id
+                        lastPlaying = isPlaying
+                        Scrobbler.notifyTrackState(context, song, isPlaying, posMs, metaChanged)
+                    }
                 }
         }
         scope.launch {

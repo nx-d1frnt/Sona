@@ -105,9 +105,11 @@ data class UserSettings(
     val virtualizerPercent: Int = 0,
     val channelBalance: Float = 0f,
     val forceMono: Boolean = false,
+    val scrobbleBroadcasts: Boolean = false,
 
     // Appearance & Theme settings
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val amoledDarkMode: Boolean = false,
     val useDynamicMonet: Boolean = true,
     val useArtworkPalette: Boolean = true,
     val showPlayerDiagnostics: Boolean = false,
@@ -180,8 +182,10 @@ class SettingsRepository(private val context: Context) {
         val VIRTUALIZER_PERCENT = intPreferencesKey("audio_virtualizer_percent")
         val CHANNEL_BALANCE = floatPreferencesKey("audio_channel_balance")
         val FORCE_MONO = booleanPreferencesKey("audio_force_mono")
+        val SCROBBLE_BROADCASTS = booleanPreferencesKey("audio_scrobble_broadcasts")
 
         val THEME_MODE = stringPreferencesKey("appearance_theme_mode")
+        val AMOLED_DARK_MODE = booleanPreferencesKey("appearance_amoled_dark_mode")
         val USE_DYNAMIC_MONET = booleanPreferencesKey("appearance_use_dynamic_monet")
         val USE_ARTWORK_PALETTE = booleanPreferencesKey("appearance_use_artwork_palette")
         val SHOW_PLAYER_DIAGNOSTICS = booleanPreferencesKey("appearance_player_diagnostics")
@@ -272,7 +276,9 @@ class SettingsRepository(private val context: Context) {
                 virtualizerPercent = (prefs[PreferencesKeys.VIRTUALIZER_PERCENT] ?: 0).coerceIn(0, 100),
                 channelBalance = (prefs[PreferencesKeys.CHANNEL_BALANCE] ?: 0f).coerceIn(-1f, 1f),
                 forceMono = prefs[PreferencesKeys.FORCE_MONO] ?: false,
+                scrobbleBroadcasts = prefs[PreferencesKeys.SCROBBLE_BROADCASTS] ?: false,
                 themeMode = themeMode,
+                amoledDarkMode = prefs[PreferencesKeys.AMOLED_DARK_MODE] ?: false,
                 useDynamicMonet = prefs[PreferencesKeys.USE_DYNAMIC_MONET] ?: true,
                 useArtworkPalette = prefs[PreferencesKeys.USE_ARTWORK_PALETTE] ?: true,
                 showPlayerDiagnostics = prefs[PreferencesKeys.SHOW_PLAYER_DIAGNOSTICS] ?: false,
@@ -604,10 +610,26 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    fun updateScrobbleBroadcasts(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.SCROBBLE_BROADCASTS] = enabled
+            }
+        }
+    }
+
     fun updateThemeMode(mode: ThemeMode) {
         scope.launch {
             context.dataStore.edit { prefs ->
                 prefs[PreferencesKeys.THEME_MODE] = mode.name
+            }
+        }
+    }
+
+    fun updateAmoledDarkMode(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.AMOLED_DARK_MODE] = enabled
             }
         }
     }

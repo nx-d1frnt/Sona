@@ -7,14 +7,20 @@ import com.sona.player.automix.TrackAnalysis
 enum class SortOrder(@StringRes val displayNameRes: Int) {
     TITLE_ASC(R.string.sort_title_asc),
     TITLE_DESC(R.string.sort_title_desc),
+    ARTIST_ASC(R.string.sort_artist_asc),
+    ALBUM_ASC(R.string.sort_album_asc),
+    YEAR_DESC(R.string.sort_year_desc),
+    YEAR_ASC(R.string.sort_year_asc),
+    TRACK_NUMBER_ASC(R.string.sort_track_number_asc),
+    PLAY_COUNT_DESC(R.string.sort_play_count_desc),
     DATE_ADDED_DESC(R.string.sort_date_added_desc),
     DATE_ADDED_ASC(R.string.sort_date_added_asc),
-    ARTIST_ASC(R.string.sort_artist_asc),
     DURATION_DESC(R.string.sort_duration_desc),
     DURATION_ASC(R.string.sort_duration_asc),
     BPM_ASC(R.string.sort_bpm_asc),
     BPM_DESC(R.string.sort_bpm_desc),
-    ENERGY_DESC(R.string.sort_energy_desc)
+    ENERGY_DESC(R.string.sort_energy_desc),
+    RANDOM(R.string.sort_random)
 }
 
 enum class BpmFilter(@StringRes val labelRes: Int) {

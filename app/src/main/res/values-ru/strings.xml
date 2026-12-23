@@ -482,4 +482,16 @@
     <string name="playlist_import_m3u_error">Не удалось прочитать файл плейлиста</string>
     <string name="playlist_export_m3u_success">Экспортирован плейлист %1$s</string>
     <string name="playlist_export_m3u_error">Не удалось экспортировать плейлист</string>
+    <string name="settings_appearance_amoled_title">AMOLED чёрный фон</string>
+    <string name="settings_appearance_amoled_desc">Использовать настоящий #000000 в тёмной теме</string>
+    <string name="settings_audio_scrobble_title">Трансляция скробблинга</string>
+    <string name="settings_audio_scrobble_desc">Отправлять метаданные в Pano Scrobbler, Last.fm и совместимые приложения</string>
+    <string name="sort_album_asc">Альбом (А–Я)</string>
+    <string name="sort_year_desc">Год (новые)</string>
+    <string name="sort_year_asc">Год (старые)</string>
+    <string name="sort_track_number_asc">Номер трека</string>
+    <string name="sort_play_count_desc">По прослушиваниям</string>
+    <string name="sort_random">Случайный порядок</string>
+    <string name="tab_folders">Папки</string>
+    <string name="folders_empty">Папки не найдены</string>
 </resources>

@@ -52,6 +52,7 @@ import com.sona.player.data.repository.UserSettings
 fun AppearanceSettingsSubPage(
     settings: UserSettings,
     onUpdateThemeMode: (ThemeMode) -> Unit,
+    onUpdateAmoledDarkMode: (Boolean) -> Unit = {},
     onUpdateUseDynamicMonet: (Boolean) -> Unit,
     onUpdateUseArtworkPalette: (Boolean) -> Unit,
     onUpdateShowPlayerDiagnostics: (Boolean) -> Unit,
@@ -76,7 +77,7 @@ fun AppearanceSettingsSubPage(
         // Theme Mode Segmented Button
         ExpressiveSettingsGroup(title = stringResource(R.string.settings_appearance_theme_title)) {
             Surface(
-                shape = connectedShapeFor(ConnectedPosition.Single),
+                shape = connectedShapeFor(if (settings.themeMode != ThemeMode.LIGHT) ConnectedPosition.Top else ConnectedPosition.Single),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -131,6 +132,17 @@ fun AppearanceSettingsSubPage(
                         }
                     }
                 }
+            }
+
+            if (settings.themeMode != ThemeMode.LIGHT) {
+                ExpressiveSwitchItem(
+                    title = stringResource(R.string.settings_appearance_amoled_title),
+                    subtitle = stringResource(R.string.settings_appearance_amoled_desc),
+                    icon = Icons.Rounded.DarkMode,
+                    checked = settings.amoledDarkMode,
+                    onCheckedChange = onUpdateAmoledDarkMode,
+                    position = ConnectedPosition.Bottom
+                )
             }
         }
 

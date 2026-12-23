@@ -22,6 +22,7 @@ import com.sona.player.data.model.Playlist
 import com.sona.player.data.model.Song
 import com.sona.player.data.model.SortOrder
 import com.sona.player.data.model.TrackAudioDetails
+import com.sona.player.data.model.TrackOrdering
 import com.sona.player.data.playlist.M3uPlaylistCodec
 import com.sona.player.data.repository.AudioRepository
 import com.sona.player.data.repository.PlayerBackdropStyle
@@ -38,7 +39,9 @@ import com.sona.player.lyrics.model.TrackLyrics
 import com.sona.player.lyrics.network.LrclibResponse
 import com.sona.player.lyrics.repository.LyricsRepository
 import com.sona.player.ui.components.ArtistAlbumViewTarget
+import com.sona.player.ui.components.FolderEntry
 import com.sona.player.ui.components.PlaylistViewTarget
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -247,9 +250,25 @@ class MainViewModel(
                 val sorted = when (sort) {
                     SortOrder.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
                     SortOrder.TITLE_DESC -> filtered.sortedByDescending { it.title.lowercase() }
+                    SortOrder.ARTIST_ASC -> filtered.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+                    SortOrder.ALBUM_ASC -> filtered.sortedWith(
+                        compareBy<Song> { it.album.lowercase() }.then(TrackOrdering.ALBUM_TRACK_COMPARATOR)
+                    )
+                    SortOrder.YEAR_DESC -> filtered.sortedWith(
+                        compareByDescending<Song> { if (it.year > 0) it.year else Int.MIN_VALUE }.thenBy { it.title.lowercase() }
+                    )
+                    SortOrder.YEAR_ASC -> filtered.sortedWith(
+                        compareBy<Song> { if (it.year > 0) it.year else Int.MAX_VALUE }.thenBy { it.title.lowercase() }
+                    )
+                    SortOrder.TRACK_NUMBER_ASC -> filtered.sortedWith(TrackOrdering.ALBUM_TRACK_COMPARATOR)
+                    SortOrder.PLAY_COUNT_DESC -> {
+                        val stats = playStats.value
+                        filtered.sortedWith(
+                            compareByDescending<Song> { stats[it.id] ?: 0 }.thenBy { it.title.lowercase() }
+                        )
+                    }
                     SortOrder.DATE_ADDED_DESC -> filtered.sortedByDescending { it.dateAdded }
                     SortOrder.DATE_ADDED_ASC -> filtered.sortedBy { it.dateAdded }
-                    SortOrder.ARTIST_ASC -> filtered.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
                     SortOrder.DURATION_DESC -> filtered.sortedByDescending { it.durationMs }
                     SortOrder.DURATION_ASC -> filtered.sortedBy { it.durationMs }
                     SortOrder.BPM_ASC -> filtered.sortedWith(
@@ -270,6 +289,7 @@ class MainViewModel(
                             if (energy.isFinite() && energy >= 0f) energy else -1f
                         }.thenBy { it.title.lowercase() }
                     )
+                    SortOrder.RANDOM -> filtered.shuffled()
                 }
                 LibraryUiState.Success(sorted)
             }
@@ -448,6 +468,18 @@ class MainViewModel(
         UserLibraryRepository.extractArtists(songs, userSettings.artistSeparators)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val folders: StateFlow<List<FolderEntry>> = activeSongs.map { songs ->
+        songs.mapNotNull { song ->
+            if (song.filePath.isBlank()) null else File(song.filePath).parent?.takeIf { it.isNotBlank() }
+        }
+            .groupingBy { it }
+            .eachCount()
+            .map { (path, count) ->
+                FolderEntry(path = path, name = File(path).name.ifBlank { path }, songCount = count)
+            }
+            .sortedBy { it.name.lowercase() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val libraryAnalysis = playerManager.libraryAnalysis
     val canAnalyze = combine(_rawSongs, _hasPermission, _isLoading) { songs, permission, loading ->
         permission && !loading && songs.isNotEmpty()
@@ -502,7 +534,9 @@ class MainViewModel(
     fun updateVirtualizerPercent(percent: Int) = settingsRepository.updateVirtualizerPercent(percent)
     fun updateChannelBalance(balance: Float) = settingsRepository.updateChannelBalance(balance)
     fun updateForceMono(enabled: Boolean) = settingsRepository.updateForceMono(enabled)
+    fun updateScrobbleBroadcasts(enabled: Boolean) = settingsRepository.updateScrobbleBroadcasts(enabled)
     fun updateThemeMode(mode: ThemeMode) = settingsRepository.updateThemeMode(mode)
+    fun updateAmoledDarkMode(enabled: Boolean) = settingsRepository.updateAmoledDarkMode(enabled)
     fun updateUseDynamicMonet(enabled: Boolean) = settingsRepository.updateUseDynamicMonet(enabled)
     fun updateUseArtworkPalette(enabled: Boolean) = settingsRepository.updateUseArtworkPalette(enabled)
     fun updateShowPlayerDiagnostics(enabled: Boolean) = settingsRepository.updateShowPlayerDiagnostics(enabled)
@@ -1108,15 +1142,22 @@ class MainViewModel(
     }
 
     fun openAlbumDetail(album: Album) {
-        val songs = _rawSongs.value.filter { it.album.equals(album.title, ignoreCase = true) }
-            .sortedBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+        val songs = activeSongs.value.filter { it.album.equals(album.title, ignoreCase = true) }
+            .sortedWith(TrackOrdering.ALBUM_TRACK_COMPARATOR)
         _artistAlbumViewTarget.value = ArtistAlbumViewTarget.AlbumDetail(album, songs)
     }
 
     fun openArtistDetail(artist: Artist) {
-        val songs = _rawSongs.value.filter { it.artist.equals(artist.name, ignoreCase = true) }
-            .sortedWith(compareBy({ it.album.lowercase() }, { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }))
+        val songs = activeSongs.value.filter { it.artist.equals(artist.name, ignoreCase = true) }
+            .sortedWith(compareBy<Song> { it.album.lowercase() }.then(TrackOrdering.ALBUM_TRACK_COMPARATOR))
         _artistAlbumViewTarget.value = ArtistAlbumViewTarget.ArtistDetail(artist, songs)
+    }
+
+    fun openFolderDetail(folder: FolderEntry) {
+        val songs = activeSongs.value.filter { song ->
+            song.filePath.isNotBlank() && File(song.filePath).parent == folder.path
+        }.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber.takeIf { n -> n > 0 } ?: Int.MAX_VALUE }, { it.title.lowercase() }))
+        _artistAlbumViewTarget.value = ArtistAlbumViewTarget.FolderDetail(folder, songs)
     }
 
     fun closeArtistAlbumSubView() {

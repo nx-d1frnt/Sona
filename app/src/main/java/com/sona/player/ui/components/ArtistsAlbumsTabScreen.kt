@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
@@ -56,13 +57,22 @@ import com.sona.player.R
 import com.sona.player.data.model.Album
 import com.sona.player.data.model.Artist
 import com.sona.player.data.model.Song
+import com.sona.player.data.model.TrackOrdering
 import com.sona.player.ui.theme.LocalExpressiveAnimations
 import com.sona.player.ui.theme.SonaMotion
+import java.io.File
+
+data class FolderEntry(
+    val path: String,
+    val name: String,
+    val songCount: Int
+)
 
 sealed interface ArtistAlbumViewTarget {
     data object Root : ArtistAlbumViewTarget
     data class AlbumDetail(val album: Album, val songs: List<Song>) : ArtistAlbumViewTarget
     data class ArtistDetail(val artist: Artist, val songs: List<Song>) : ArtistAlbumViewTarget
+    data class FolderDetail(val folder: FolderEntry, val songs: List<Song>) : ArtistAlbumViewTarget
 }
 
 @Composable
@@ -70,10 +80,12 @@ fun ArtistsAlbumsTabScreen(
     currentView: ArtistAlbumViewTarget,
     albums: List<Album>,
     artists: List<Artist>,
+    folders: List<FolderEntry> = emptyList(),
     currentPlayingSongId: Long?,
     isPlaying: Boolean,
     onSelectAlbum: (Album) -> Unit,
     onSelectArtist: (Artist) -> Unit,
+    onSelectFolder: (FolderEntry) -> Unit = {},
     onBackToRoot: () -> Unit,
     onPlaySong: (Song, List<Song>) -> Unit,
     onPlayAll: (List<Song>) -> Unit,
@@ -95,7 +107,11 @@ fun ArtistsAlbumsTabScreen(
         when (targetView) {
             is ArtistAlbumViewTarget.Root -> {
                 var selectedIndex by remember { mutableIntStateOf(0) }
-                val options = listOf(stringResource(R.string.tab_albums), stringResource(R.string.tab_artists))
+                val options = listOf(
+                    stringResource(R.string.tab_albums),
+                    stringResource(R.string.tab_artists),
+                    stringResource(R.string.tab_folders)
+                )
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     SingleChoiceSegmentedButtonRow(
@@ -109,21 +125,15 @@ fun ArtistsAlbumsTabScreen(
                                 onClick = { selectedIndex = index },
                                 selected = index == selectedIndex
                             ) {
-                                Text(label)
+                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
 
-                    if (selectedIndex == 0) {
-                        AlbumsGridView(
-                            albums = albums,
-                            onAlbumClick = onSelectAlbum
-                        )
-                    } else {
-                        ArtistsListView(
-                            artists = artists,
-                            onArtistClick = onSelectArtist
-                        )
+                    when (selectedIndex) {
+                        0 -> AlbumsGridView(albums = albums, onAlbumClick = onSelectAlbum)
+                        1 -> ArtistsListView(artists = artists, onArtistClick = onSelectArtist)
+                        else -> FoldersListView(folders = folders, onFolderClick = onSelectFolder)
                     }
                 }
             }
@@ -143,6 +153,19 @@ fun ArtistsAlbumsTabScreen(
             is ArtistAlbumViewTarget.ArtistDetail -> {
                 ArtistDetailView(
                     artist = targetView.artist,
+                    songs = targetView.songs,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
+                    onBack = onBackToRoot,
+                    onPlayAll = { onPlayAll(targetView.songs) },
+                    onShuffleAll = { onShuffleAll(targetView.songs) },
+                    onPlaySong = { song -> onPlaySong(song, targetView.songs) },
+                    onTrackOptionsClick = onTrackOptionsClick
+                )
+            }
+            is ArtistAlbumViewTarget.FolderDetail -> {
+                FolderDetailView(
+                    folder = targetView.folder,
                     songs = targetView.songs,
                     currentPlayingSongId = currentPlayingSongId,
                     isPlaying = isPlaying,
@@ -404,6 +427,159 @@ private fun AlbumDetailView(
 }
 
 @Composable
+private fun FoldersListView(
+    folders: List<FolderEntry>,
+    onFolderClick: (FolderEntry) -> Unit
+) {
+    if (folders.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = stringResource(R.string.folders_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(folders, key = { it.path }) { folder ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onFolderClick(folder) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${stringResource(R.string.settings_library_folder_track_count, folder.songCount)} • ${folder.path}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderDetailView(
+    folder: FolderEntry,
+    songs: List<Song>,
+    currentPlayingSongId: Long?,
+    isPlaying: Boolean,
+    onBack: () -> Unit,
+    onPlayAll: () -> Unit,
+    onShuffleAll: () -> Unit,
+    onPlaySong: (Song) -> Unit,
+    onTrackOptionsClick: (Song) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back))
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = folder.path,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = onPlayAll,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.action_play_all))
+            }
+            FilledTonalButton(
+                onClick = onShuffleAll,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.Shuffle, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.action_shuffle))
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 16.dp)
+        ) {
+            items(songs, key = { it.id }) { song ->
+                com.sona.player.ui.main.SongListItem(
+                    song = song,
+                    isSelected = currentPlayingSongId == song.id,
+                    isPlaying = isPlaying && currentPlayingSongId == song.id,
+                    onClick = { onPlaySong(song) },
+                    onOptionsClick = { onTrackOptionsClick(song) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ArtistDetailView(
     artist: Artist,
     songs: List<Song>,
@@ -488,3 +664,4 @@ private fun ArtistDetailView(
         }
     }
 }
+

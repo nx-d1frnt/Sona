@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
             val settings by viewModel.settings.collectAsState()
             SonaTheme(
                 themeMode = settings.themeMode,
+                amoledDarkMode = settings.amoledDarkMode,
                 dynamicColor = settings.useDynamicMonet,
                 useArtworkPalette = settings.useArtworkPalette,
                 expressiveAnimations = settings.expressiveAnimations

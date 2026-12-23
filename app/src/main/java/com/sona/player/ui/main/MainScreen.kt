@@ -150,6 +150,7 @@ fun MainScreen(
     val generatingAutomixVibes by viewModel.generatingAutomixVibes.collectAsState()
     val albums by viewModel.albums.collectAsState()
     val artists by viewModel.artists.collectAsState()
+    val folders by viewModel.folders.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val rawSongs by viewModel.rawSongs.collectAsState()
     val currentLyrics by viewModel.currentLyrics.collectAsState()
@@ -451,12 +452,14 @@ fun MainScreen(
                     onUpdateVirtualizerPercent = { viewModel.updateVirtualizerPercent(it) },
                     onUpdateChannelBalance = { viewModel.updateChannelBalance(it) },
                     onUpdateForceMono = { viewModel.updateForceMono(it) },
+                    onUpdateScrobbleBroadcasts = { viewModel.updateScrobbleBroadcasts(it) },
                     sleepTimerState = playerState.sleepTimer,
                     onOpenSleepTimer = { showSleepTimerSheet = true },
                     onOpenSystemEqualizer = {
                         com.sona.player.playback.launchSystemEqualizer(context, viewModel.audioSessionId)
                     },
                     onUpdateThemeMode = { viewModel.updateThemeMode(it) },
+                    onUpdateAmoledDarkMode = { viewModel.updateAmoledDarkMode(it) },
                     onUpdateUseDynamicMonet = { viewModel.updateUseDynamicMonet(it) },
                     onUpdateUseArtworkPalette = { viewModel.updateUseArtworkPalette(it) },
                     onUpdateShowPlayerDiagnostics = { viewModel.updateShowPlayerDiagnostics(it) },
@@ -851,10 +854,12 @@ fun MainScreen(
                         currentView = artistAlbumViewTarget,
                         albums = albums,
                         artists = artists,
+                        folders = folders,
                         currentPlayingSongId = playerState.currentSong?.id,
                         isPlaying = playerState.isPlaying,
                         onSelectAlbum = { viewModel.openAlbumDetail(it) },
                         onSelectArtist = { viewModel.openArtistDetail(it) },
+                        onSelectFolder = { viewModel.openFolderDetail(it) },
                         onBackToRoot = { viewModel.closeArtistAlbumSubView() },
                         onPlaySong = { song, list -> viewModel.playSongFromList(song, list) },
                         onPlayAll = { list -> viewModel.playAll(list, shuffle = false) },

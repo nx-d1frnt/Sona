@@ -482,4 +482,16 @@
     <string name="playlist_import_m3u_error">Не вдалося прочитати файл плейлиста</string>
     <string name="playlist_export_m3u_success">Експортовано плейлист %1$s</string>
     <string name="playlist_export_m3u_error">Не вдалося експортувати плейлист</string>
+    <string name="settings_appearance_amoled_title">AMOLED чорний фон</string>
+    <string name="settings_appearance_amoled_desc">Використовувати справжній #000000 у темній темі</string>
+    <string name="settings_audio_scrobble_title">Трансляція скроблінгу</string>
+    <string name="settings_audio_scrobble_desc">Надсилати метадані до Pano Scrobbler, Last.fm і сумісних додатків</string>
+    <string name="sort_album_asc">Альбом (А–Я)</string>
+    <string name="sort_year_desc">Рік (нові)</string>
+    <string name="sort_year_asc">Рік (старі)</string>
+    <string name="sort_track_number_asc">Номер треку</string>
+    <string name="sort_play_count_desc">За прослуховуваннями</string>
+    <string name="sort_random">Випадковий порядок</string>
+    <string name="tab_folders">Папки</string>
+    <string name="folders_empty">Папки не знайдено</string>
 </resources>

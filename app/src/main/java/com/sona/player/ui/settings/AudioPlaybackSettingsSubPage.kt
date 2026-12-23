@@ -62,6 +62,7 @@ fun AudioPlaybackSettingsSubPage(
     onUpdateVirtualizerPercent: (Int) -> Unit = {},
     onUpdateChannelBalance: (Float) -> Unit = {},
     onUpdateForceMono: (Boolean) -> Unit = {},
+    onUpdateScrobbleBroadcasts: (Boolean) -> Unit = {},
     sleepTimerState: SleepTimerState = SleepTimerState(),
     onOpenSleepTimer: () -> Unit = {},
     onOpenSystemEqualizer: () -> Unit = {}
@@ -350,6 +351,15 @@ fun AudioPlaybackSettingsSubPage(
                 icon = Icons.Rounded.Speaker,
                 checked = settings.forceMono,
                 onCheckedChange = onUpdateForceMono,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_audio_scrobble_title),
+                subtitle = stringResource(R.string.settings_audio_scrobble_desc),
+                icon = Icons.Rounded.GraphicEq,
+                checked = settings.scrobbleBroadcasts,
+                onCheckedChange = onUpdateScrobbleBroadcasts,
                 position = ConnectedPosition.Middle
             )
 

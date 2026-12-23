@@ -92,10 +92,12 @@ fun SettingsScreen(
     onUpdateVirtualizerPercent: (Int) -> Unit = {},
     onUpdateChannelBalance: (Float) -> Unit = {},
     onUpdateForceMono: (Boolean) -> Unit = {},
+    onUpdateScrobbleBroadcasts: (Boolean) -> Unit = {},
     sleepTimerState: com.sona.player.playback.SleepTimerState = com.sona.player.playback.SleepTimerState(),
     onOpenSleepTimer: () -> Unit = {},
     onOpenSystemEqualizer: () -> Unit = {},
     onUpdateThemeMode: (ThemeMode) -> Unit,
+    onUpdateAmoledDarkMode: (Boolean) -> Unit = {},
     onUpdateUseDynamicMonet: (Boolean) -> Unit,
     onUpdateUseArtworkPalette: (Boolean) -> Unit,
     onUpdateShowPlayerDiagnostics: (Boolean) -> Unit,
@@ -266,6 +268,7 @@ fun SettingsScreen(
                                 onUpdateVirtualizerPercent = onUpdateVirtualizerPercent,
                                 onUpdateChannelBalance = onUpdateChannelBalance,
                                 onUpdateForceMono = onUpdateForceMono,
+                                onUpdateScrobbleBroadcasts = onUpdateScrobbleBroadcasts,
                                 sleepTimerState = sleepTimerState,
                                 onOpenSleepTimer = onOpenSleepTimer,
                                 onOpenSystemEqualizer = onOpenSystemEqualizer
@@ -275,6 +278,7 @@ fun SettingsScreen(
                             AppearanceSettingsSubPage(
                                 settings = settings,
                                 onUpdateThemeMode = onUpdateThemeMode,
+                                onUpdateAmoledDarkMode = onUpdateAmoledDarkMode,
                                 onUpdateUseDynamicMonet = onUpdateUseDynamicMonet,
                                 onUpdateUseArtworkPalette = onUpdateUseArtworkPalette,
                                 onUpdateShowPlayerDiagnostics = onUpdateShowPlayerDiagnostics,
