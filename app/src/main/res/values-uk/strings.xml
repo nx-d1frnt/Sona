@@ -494,4 +494,17 @@
     <string name="sort_random">Випадковий порядок</string>
     <string name="tab_folders">Папки</string>
     <string name="folders_empty">Папки не знайдено</string>
+    <string name="lyrics_source_qq_music">QQ Music</string>
+    <string name="lyrics_source_kugou">Kugou</string>
+    <string name="lyrics_source_netease">NetEase</string>
+    <string name="lyrics_source_lrclib">LRCLIB</string>
+    <string name="lyrics_type_word_by_word">По словах</string>
+    <string name="lyrics_type_line_synced">По рядках</string>
+    <string name="lyrics_type_plain">Звичайний текст</string>
+    <string name="settings_lyrics_animation_title">Анімація тексту</string>
+    <string name="settings_lyrics_animation_desc">Стиль анімації для порядкових і пословних текстів</string>
+    <string name="lyrics_anim_kinetic">Kinetic</string>
+    <string name="lyrics_anim_smooth">Плавно</string>
+    <string name="lyrics_anim_wave">Хвиля</string>
+    <string name="lyrics_anim_minimal">Мінімал</string>
 </resources>

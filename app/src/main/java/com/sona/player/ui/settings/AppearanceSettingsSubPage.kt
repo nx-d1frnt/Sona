@@ -4,6 +4,8 @@ import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,10 +22,12 @@ import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -40,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sona.player.R
+import com.sona.player.data.repository.LyricsAnimationStyle
 import com.sona.player.data.repository.PlayerBackdropStyle
 import com.sona.player.data.repository.PlayerCoverLayout
 import com.sona.player.data.repository.PlayerCoverMotion
@@ -47,7 +52,7 @@ import com.sona.player.data.repository.PlayerProgressStyle
 import com.sona.player.data.repository.ThemeMode
 import com.sona.player.data.repository.UserSettings
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsSubPage(
     settings: UserSettings,
@@ -60,7 +65,8 @@ fun AppearanceSettingsSubPage(
     onUpdatePlayerCoverLayout: (PlayerCoverLayout) -> Unit = {},
     onUpdatePlayerCoverMotion: (PlayerCoverMotion) -> Unit = {},
     onUpdatePlayerBackdropStyle: (PlayerBackdropStyle) -> Unit = {},
-    onUpdatePlayerProgressStyle: (PlayerProgressStyle) -> Unit = {}
+    onUpdatePlayerProgressStyle: (PlayerProgressStyle) -> Unit = {},
+    onUpdateLyricsAnimationStyle: (LyricsAnimationStyle) -> Unit = {}
 ) {
     val modes = listOf(
         ThemeMode.SYSTEM to (stringResource(R.string.settings_appearance_theme_system) to Icons.Rounded.SettingsBrightness),
@@ -233,6 +239,61 @@ fun AppearanceSettingsSubPage(
                 onSelect = onUpdatePlayerProgressStyle,
                 position = ConnectedPosition.Middle
             )
+
+            Surface(
+                shape = connectedShapeFor(ConnectedPosition.Middle),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ExpressiveTonalIconBadge(
+                            icon = Icons.Rounded.Lyrics,
+                            contentDescription = null,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_lyrics_animation_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_lyrics_animation_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LyricsAnimationStyle.entries.forEach { style ->
+                            val label = when (style) {
+                                LyricsAnimationStyle.KINETIC -> stringResource(R.string.lyrics_anim_kinetic)
+                                LyricsAnimationStyle.SMOOTH -> stringResource(R.string.lyrics_anim_smooth)
+                                LyricsAnimationStyle.WAVE -> stringResource(R.string.lyrics_anim_wave)
+                                LyricsAnimationStyle.MINIMAL -> stringResource(R.string.lyrics_anim_minimal)
+                            }
+                            FilterChip(
+                                selected = settings.lyricsAnimationStyle == style,
+                                onClick = { onUpdateLyricsAnimationStyle(style) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
 
             ExpressiveSwitchItem(
                 title = stringResource(R.string.settings_player_diagnostics_title),

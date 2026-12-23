@@ -570,4 +570,17 @@
     <string name="sort_random">Random</string>
     <string name="tab_folders">Folders</string>
     <string name="folders_empty">No folders found</string>
+    <string name="lyrics_source_qq_music">QQ Music</string>
+    <string name="lyrics_source_kugou">Kugou</string>
+    <string name="lyrics_source_netease">NetEase</string>
+    <string name="lyrics_source_lrclib">LRCLIB</string>
+    <string name="lyrics_type_word_by_word">Word-by-Word</string>
+    <string name="lyrics_type_line_synced">Line-synced</string>
+    <string name="lyrics_type_plain">Plain</string>
+    <string name="settings_lyrics_animation_title">Lyrics animation</string>
+    <string name="settings_lyrics_animation_desc">Motion style for line-by-line and word-by-word lyrics</string>
+    <string name="lyrics_anim_kinetic">Kinetic</string>
+    <string name="lyrics_anim_smooth">Smooth</string>
+    <string name="lyrics_anim_wave">Wave</string>
+    <string name="lyrics_anim_minimal">Minimal</string>
 </resources>

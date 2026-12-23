@@ -1,5 +1,6 @@
 package com.sona.player.lyrics.network
 
+import com.sona.player.lyrics.model.LyricSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -19,7 +20,9 @@ data class LrclibResponse(
     val durationSeconds: Double,
     val instrumental: Boolean,
     val plainLyrics: String?,
-    val syncedLyrics: String?
+    val syncedLyrics: String?,
+    val source: LyricSource = LyricSource.LRCLIB,
+    val isWordSynced: Boolean = false
 )
 
 class LrclibApiClient(

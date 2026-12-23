@@ -25,6 +25,7 @@ import com.sona.player.data.model.TrackAudioDetails
 import com.sona.player.data.model.TrackOrdering
 import com.sona.player.data.playlist.M3uPlaylistCodec
 import com.sona.player.data.repository.AudioRepository
+import com.sona.player.data.repository.LyricsAnimationStyle
 import com.sona.player.data.repository.PlayerBackdropStyle
 import com.sona.player.data.repository.PlayerCoverLayout
 import com.sona.player.data.repository.PlayerCoverMotion
@@ -544,6 +545,7 @@ class MainViewModel(
     fun updatePlayerCoverMotion(motion: PlayerCoverMotion) = settingsRepository.updatePlayerCoverMotion(motion)
     fun updatePlayerBackdropStyle(style: PlayerBackdropStyle) = settingsRepository.updatePlayerBackdropStyle(style)
     fun updatePlayerProgressStyle(style: PlayerProgressStyle) = settingsRepository.updatePlayerProgressStyle(style)
+    fun updateLyricsAnimationStyle(style: LyricsAnimationStyle) = settingsRepository.updateLyricsAnimationStyle(style)
 
     fun updateFetchOnlineLyrics(enabled: Boolean) = settingsRepository.updateFetchOnlineLyrics(enabled)
     fun updateLyricsWifiOnly(wifiOnly: Boolean) = settingsRepository.updateLyricsWifiOnly(wifiOnly)

@@ -61,6 +61,13 @@ enum class PlayerProgressStyle {
     CLASSIC
 }
 
+enum class LyricsAnimationStyle {
+    KINETIC,
+    SMOOTH,
+    WAVE,
+    MINIMAL
+}
+
 data class UserSettings(
     // Automix settings
     val defaultAutomixMode: AutomixMode = AutomixMode.AUTO_DJ,
@@ -118,6 +125,7 @@ data class UserSettings(
     val playerCoverMotion: PlayerCoverMotion = PlayerCoverMotion.STATIC,
     val playerBackdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.PROGRESSIVE_BLUR,
     val playerProgressStyle: PlayerProgressStyle = PlayerProgressStyle.WAVE,
+    val lyricsAnimationStyle: LyricsAnimationStyle = LyricsAnimationStyle.KINETIC,
 
     // Lyrics settings
     val fetchOnlineLyrics: Boolean = true,
@@ -194,6 +202,7 @@ class SettingsRepository(private val context: Context) {
         val PLAYER_COVER_MOTION = stringPreferencesKey("appearance_player_cover_motion")
         val PLAYER_BACKDROP_STYLE = stringPreferencesKey("appearance_player_backdrop_style")
         val PLAYER_PROGRESS_STYLE = stringPreferencesKey("appearance_player_progress_style")
+        val LYRICS_ANIMATION_STYLE = stringPreferencesKey("appearance_lyrics_animation_style")
 
         val FETCH_ONLINE_LYRICS = booleanPreferencesKey("lyrics_fetch_online")
         val LYRICS_WIFI_ONLY = booleanPreferencesKey("lyrics_wifi_only")
@@ -224,6 +233,7 @@ class SettingsRepository(private val context: Context) {
             val playerCoverMotion = enumOrDefault(prefs[PreferencesKeys.PLAYER_COVER_MOTION], PlayerCoverMotion.STATIC)
             val playerBackdropStyle = enumOrDefault(prefs[PreferencesKeys.PLAYER_BACKDROP_STYLE], PlayerBackdropStyle.PROGRESSIVE_BLUR)
             val playerProgressStyle = enumOrDefault(prefs[PreferencesKeys.PLAYER_PROGRESS_STYLE], PlayerProgressStyle.WAVE)
+            val lyricsAnimationStyle = enumOrDefault(prefs[PreferencesKeys.LYRICS_ANIMATION_STYLE], LyricsAnimationStyle.KINETIC)
             val replayGainMode = enumOrDefault(prefs[PreferencesKeys.REPLAYGAIN_MODE], ReplayGainMode.OFF)
             val eqPreset = enumOrDefault(prefs[PreferencesKeys.EQ_PRESET], EqPreset.FLAT)
             val eqBands = prefs[PreferencesKeys.EQ_BANDS_DB]
@@ -287,6 +297,7 @@ class SettingsRepository(private val context: Context) {
                 playerCoverMotion = playerCoverMotion,
                 playerBackdropStyle = playerBackdropStyle,
                 playerProgressStyle = playerProgressStyle,
+                lyricsAnimationStyle = lyricsAnimationStyle,
                 fetchOnlineLyrics = prefs[PreferencesKeys.FETCH_ONLINE_LYRICS] ?: true,
                 lyricsWifiOnly = prefs[PreferencesKeys.LYRICS_WIFI_ONLY] ?: false,
                 dismissedAnalysisBanner = prefs[PreferencesKeys.DISMISSED_ANALYSIS_BANNER] ?: false
@@ -694,6 +705,14 @@ class SettingsRepository(private val context: Context) {
         scope.launch {
             context.dataStore.edit { prefs ->
                 prefs[PreferencesKeys.PLAYER_PROGRESS_STYLE] = style.name
+            }
+        }
+    }
+
+    fun updateLyricsAnimationStyle(style: LyricsAnimationStyle) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.LYRICS_ANIMATION_STYLE] = style.name
             }
         }
     }

@@ -90,4 +90,68 @@ class LrcParserTest {
         assertEquals(0, lyrics.lines.size)
         assertEquals(plain, lyrics.plainLyrics)
     }
+
+    @Test
+    fun testSecondaryVoicePrefix() {
+        val lrc = """
+            [00:05.00]v1: First singer line
+            [00:08.00]v2: Second singer line
+        """.trimIndent()
+
+        val lyrics = LrcParser.parse(1L, lrc, LyricSource.LOCAL_FILE)
+        assertEquals(2, lyrics.lines.size)
+        assertFalse(lyrics.lines[0].isSecondaryVoice)
+        assertEquals("First singer line", lyrics.lines[0].text)
+        assertTrue(lyrics.lines[1].isSecondaryVoice)
+        assertEquals("Second singer line", lyrics.lines[1].text)
+    }
+
+    @Test
+    fun testBgTagInlineAndStandalone() {
+        val lrc = """
+            [00:05.00]Hold on [bg:<00:06.00>oh <00:06.50>yeah <00:07.00>]
+            [00:08.00]Keep going
+            [bg:<00:09.00>don't <00:09.40>stop <00:09.80>]
+            [00:10.00][bg:ooh ah]
+        """.trimIndent()
+
+        val lyrics = LrcParser.parse(1L, lrc, LyricSource.LOCAL_FILE)
+        assertEquals(3, lyrics.lines.size)
+
+        assertEquals("Hold on", lyrics.lines[0].text)
+        assertEquals("oh yeah", lyrics.lines[0].backgroundText)
+        assertEquals(2, lyrics.lines[0].backgroundWords.size)
+        assertEquals(6000L, lyrics.lines[0].backgroundWords[0].startMs)
+
+        assertEquals("Keep going", lyrics.lines[1].text)
+        assertEquals("don't stop", lyrics.lines[1].backgroundText)
+        assertEquals(2, lyrics.lines[1].backgroundWords.size)
+
+        assertTrue(lyrics.lines[2].isBackground)
+        assertEquals("ooh ah", lyrics.lines[2].text)
+    }
+
+    @Test
+    fun testParenthesizedBackingVocals() {
+        val lrc = """
+            [00:04.00]<00:04.00>Fly <00:04.50>away <00:05.00>(so <00:05.50>high) <00:06.00>
+            [00:07.00](echo in the dark)
+            [00:10.00]We rise (together)
+        """.trimIndent()
+
+        val lyrics = LrcParser.parse(1L, lrc, LyricSource.LOCAL_FILE)
+        assertEquals(3, lyrics.lines.size)
+
+        assertEquals("Fly away", lyrics.lines[0].text)
+        assertEquals(2, lyrics.lines[0].words.size)
+        assertEquals("so high", lyrics.lines[0].backgroundText)
+        assertEquals(2, lyrics.lines[0].backgroundWords.size)
+        assertEquals(5000L, lyrics.lines[0].backgroundWords[0].startMs)
+
+        assertTrue(lyrics.lines[1].isBackground)
+        assertEquals("echo in the dark", lyrics.lines[1].text)
+
+        assertEquals("We rise", lyrics.lines[2].text)
+        assertEquals("together", lyrics.lines[2].backgroundText)
+    }
 }

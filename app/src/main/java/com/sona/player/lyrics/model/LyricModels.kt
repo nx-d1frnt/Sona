@@ -4,6 +4,9 @@ enum class LyricSource {
     LOCAL_FILE,
     EMBEDDED,
     LRCLIB,
+    QQ_MUSIC,
+    KUGOU,
+    NETEASE,
     MANUAL
 }
 
@@ -16,7 +19,11 @@ data class LyricWord(
 data class LyricLine(
     val startMs: Long,
     val text: String,
-    val words: List<LyricWord> = emptyList()
+    val words: List<LyricWord> = emptyList(),
+    val isSecondaryVoice: Boolean = false,
+    val isBackground: Boolean = false,
+    val backgroundText: String? = null,
+    val backgroundWords: List<LyricWord> = emptyList()
 )
 
 data class TrackLyrics(

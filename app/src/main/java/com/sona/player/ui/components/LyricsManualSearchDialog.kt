@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.sona.player.R
+import com.sona.player.lyrics.model.LyricSource
 import com.sona.player.lyrics.network.LrclibResponse
 import kotlinx.coroutines.launch
 
@@ -161,6 +162,31 @@ fun LyricsManualSearchDialog(
                             ) {
                                 items(results, key = { it.id }) { item ->
                                     val isSynced = !item.syncedLyrics.isNullOrBlank()
+                                    val sourceLabel = when (item.source) {
+                                        LyricSource.NETEASE -> stringResource(R.string.lyrics_source_netease)
+                                        LyricSource.KUGOU -> stringResource(R.string.lyrics_source_kugou)
+                                        LyricSource.QQ_MUSIC -> stringResource(R.string.lyrics_source_qq_music)
+                                        LyricSource.LRCLIB -> stringResource(R.string.lyrics_source_lrclib)
+                                        LyricSource.LOCAL_FILE -> stringResource(R.string.lyrics_source_local)
+                                        LyricSource.EMBEDDED -> stringResource(R.string.lyrics_source_embedded)
+                                        LyricSource.MANUAL -> stringResource(R.string.lyrics_source_manual)
+                                    }
+                                    val typeLabel = when {
+                                        item.isWordSynced -> stringResource(R.string.lyrics_type_word_by_word)
+                                        isSynced -> stringResource(R.string.lyrics_type_line_synced)
+                                        else -> stringResource(R.string.lyrics_type_plain)
+                                    }
+                                    val typeContainer = when {
+                                        item.isWordSynced -> MaterialTheme.colorScheme.primaryContainer
+                                        isSynced -> MaterialTheme.colorScheme.secondaryContainer
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                    val typeContent = when {
+                                        item.isWordSynced -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        isSynced -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -171,12 +197,11 @@ fun LyricsManualSearchDialog(
                                                 onDismissRequest()
                                             }
                                     ) {
-                                        Row(
+                                        Column(
                                             modifier = Modifier.padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column {
                                                 Text(
                                                     text = item.trackName,
                                                     style = MaterialTheme.typography.bodyLarge,
@@ -192,29 +217,44 @@ fun LyricsManualSearchDialog(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-
-                                            if (isSynced) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                                    modifier = Modifier.padding(start = 8.dp)
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                                ) {
+                                                    Text(
+                                                        text = sourceLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = typeContainer
                                                 ) {
                                                     Row(
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                     ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Sync,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                            modifier = Modifier.size(12.dp)
-                                                        )
+                                                        if (isSynced) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Sync,
+                                                                contentDescription = null,
+                                                                tint = typeContent,
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                        }
                                                         Text(
-                                                            text = "SYNC",
+                                                            text = typeLabel,
                                                             style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = typeContent
                                                         )
                                                     }
                                                 }

@@ -11,6 +11,7 @@ import com.sona.player.lyrics.model.LyricSource
 import com.sona.player.lyrics.model.TrackLyrics
 import com.sona.player.lyrics.network.LrclibApiClient
 import com.sona.player.lyrics.network.LrclibResponse
+import com.sona.player.lyrics.network.OnlineLyricsProviders
 import com.sona.player.lyrics.parser.LrcParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -21,6 +22,7 @@ class LyricsRepository(
     private val context: Context,
     private val databaseHelper: LyricsDatabaseHelper = LyricsDatabaseHelper.getInstance(context),
     private val apiClient: LrclibApiClient = LrclibApiClient(),
+    private val enhancedProviders: OnlineLyricsProviders = OnlineLyricsProviders(),
     private val settingsRepository: SettingsRepository = SettingsRepository.getInstance(context)
 ) {
     companion object {
@@ -45,13 +47,14 @@ class LyricsRepository(
             return@withContext cached
         }
 
-        // 2. Check Local .lrc Sidecar File
-        val sidecarLyrics = findSidecarLrc(song)
-        if (sidecarLyrics != null) {
+        // 2. Check Local .elrc / .lrc Sidecar File
+        val sidecar = findSidecarLrc(song)
+        if (sidecar != null) {
+            val (sidecarLyrics, rawContent) = sidecar
             databaseHelper.saveLyrics(
                 songId = song.id,
                 source = LyricSource.LOCAL_FILE,
-                rawLrc = sidecarLyrics.plainLyrics?.takeIf { sidecarLyrics.isSynced } ?: sidecarLyrics.lines.joinToString("\n") { it.text },
+                rawLrc = if (sidecarLyrics.isSynced) rawContent else null,
                 plainLyrics = sidecarLyrics.plainLyrics,
                 isSynced = sidecarLyrics.isSynced,
                 userOffsetMs = 0L
@@ -60,12 +63,13 @@ class LyricsRepository(
         }
 
         // 3. Check Embedded Tags
-        val embeddedLyrics = findEmbeddedLyrics(song)
-        if (embeddedLyrics != null) {
+        val embedded = findEmbeddedLyrics(song)
+        if (embedded != null) {
+            val (embeddedLyrics, rawContent) = embedded
             databaseHelper.saveLyrics(
                 songId = song.id,
                 source = LyricSource.EMBEDDED,
-                rawLrc = embeddedLyrics.plainLyrics?.takeIf { embeddedLyrics.isSynced } ?: embeddedLyrics.lines.joinToString("\n") { it.text },
+                rawLrc = if (embeddedLyrics.isSynced) rawContent else null,
                 plainLyrics = embeddedLyrics.plainLyrics,
                 isSynced = embeddedLyrics.isSynced,
                 userOffsetMs = 0L
@@ -73,11 +77,32 @@ class LyricsRepository(
             return@withContext embeddedLyrics
         }
 
-        // 4. Online Fetch via LRCLIB
+        // 4. Online Fetch: prefer word-by-word Enhanced LRC (NetEase / Kugou / QQ Music), then LRCLIB
         val shouldFetchOnline = canFetchOnline()
         if (shouldFetchOnline) {
+            val cleanTitle = cleanSongTitle(song.title)
+            val enhanced = enhancedProviders.fetchBest(
+                trackName = cleanTitle,
+                artistName = song.artist,
+                durationMs = song.durationMs
+            )
+            if (enhanced != null && enhanced.isWordSynced) {
+                val parsed = LrcParser.parse(song.id, enhanced.lrcContent, enhanced.source)
+                if (parsed.isSynced) {
+                    databaseHelper.saveLyrics(
+                        songId = song.id,
+                        source = enhanced.source,
+                        rawLrc = enhanced.lrcContent,
+                        plainLyrics = parsed.plainLyrics,
+                        isSynced = true,
+                        userOffsetMs = 0L
+                    )
+                    return@withContext parsed
+                }
+            }
+
             val response = apiClient.fetchLyrics(
-                trackName = cleanSongTitle(song.title),
+                trackName = cleanTitle,
                 artistName = song.artist,
                 albumName = song.album,
                 durationSeconds = (song.durationMs / 1000).toInt()
@@ -96,6 +121,22 @@ class LyricsRepository(
                         source = LyricSource.LRCLIB,
                         rawLrc = response.syncedLyrics,
                         plainLyrics = response.plainLyrics ?: parsed.plainLyrics,
+                        isSynced = parsed.isSynced,
+                        userOffsetMs = 0L
+                    )
+                    return@withContext parsed
+                }
+            }
+
+            // Fall back to line-synced NetEase / QQ result if LRCLIB had no match
+            if (enhanced != null) {
+                val parsed = LrcParser.parse(song.id, enhanced.lrcContent, enhanced.source)
+                if (!parsed.isEmpty) {
+                    databaseHelper.saveLyrics(
+                        songId = song.id,
+                        source = enhanced.source,
+                        rawLrc = if (parsed.isSynced) enhanced.lrcContent else null,
+                        plainLyrics = parsed.plainLyrics,
                         isSynced = parsed.isSynced,
                         userOffsetMs = 0L
                     )
@@ -122,11 +163,11 @@ class LyricsRepository(
         val parsed = LrcParser.parse(
             songId = songId,
             lrcContent = rawLrc,
-            source = LyricSource.MANUAL
+            source = response.source
         )
         databaseHelper.saveLyrics(
             songId = songId,
-            source = LyricSource.MANUAL,
+            source = response.source,
             rawLrc = response.syncedLyrics,
             plainLyrics = response.plainLyrics ?: parsed.plainLyrics,
             isSynced = parsed.isSynced,
@@ -135,28 +176,45 @@ class LyricsRepository(
         parsed
     }
 
-    suspend fun searchOnlineLyrics(query: String): List<LrclibResponse> {
-        return apiClient.searchLyrics(query)
+    suspend fun searchOnlineLyrics(query: String): List<LrclibResponse> = withContext(Dispatchers.IO) {
+        val enhanced = runCatching { enhancedProviders.searchAll(query) }.getOrDefault(emptyList())
+        val lrclib = runCatching { apiClient.searchLyrics(query) }.getOrDefault(emptyList())
+        (enhanced + lrclib)
+            .distinctBy { it.id }
+            .sortedByDescending { item ->
+                when {
+                    item.isWordSynced -> 2
+                    !item.syncedLyrics.isNullOrBlank() -> 1
+                    else -> 0
+                }
+            }
     }
 
-    private fun findSidecarLrc(song: Song): TrackLyrics? {
+    private fun findSidecarLrc(song: Song): Pair<TrackLyrics, String>? {
         if (song.filePath.isBlank()) return null
         try {
             val audioFile = File(song.filePath)
             if (!audioFile.exists()) return null
 
-            val lrcCandidate = File(audioFile.parentFile, "${audioFile.nameWithoutExtension}.lrc")
-            if (lrcCandidate.exists() && lrcCandidate.canRead()) {
-                val content = lrcCandidate.readText(Charsets.UTF_8)
-                return LrcParser.parse(song.id, content, LyricSource.LOCAL_FILE)
+            val parent = audioFile.parentFile
+            val baseName = audioFile.nameWithoutExtension
+            val candidates = listOf(
+                File(parent, "$baseName.elrc"),
+                File(parent, "$baseName.lrc")
+            )
+            for (candidate in candidates) {
+                if (candidate.exists() && candidate.canRead()) {
+                    val content = candidate.readText(Charsets.UTF_8)
+                    return LrcParser.parse(song.id, content, LyricSource.LOCAL_FILE) to content
+                }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Ignore file read exceptions
         }
         return null
     }
 
-    private fun findEmbeddedLyrics(song: Song): TrackLyrics? {
+    private fun findEmbeddedLyrics(song: Song): Pair<TrackLyrics, String>? {
         val retriever = MediaMetadataRetriever()
         try {
             if (song.filePath.isNotBlank() && File(song.filePath).exists()) {
@@ -164,18 +222,16 @@ class LyricsRepository(
             } else {
                 retriever.setDataSource(context, song.contentUri)
             }
-            // MediaMetadataRetriever key 28 is METADATA_KEY_LYRICS (API 35/MediaMetadataRetriever) or key "28"
-            // Or extract via getEmbeddedPicture / generic extract
             val rawLyrics = retriever.extractMetadata(28) // METADATA_KEY_LYRICS
             if (!rawLyrics.isNullOrBlank()) {
-                return LrcParser.parse(song.id, rawLyrics, LyricSource.EMBEDDED)
+                return LrcParser.parse(song.id, rawLyrics, LyricSource.EMBEDDED) to rawLyrics
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Ignore
         } finally {
             try {
                 retriever.release()
-            } catch (e: Exception) {}
+            } catch (_: Exception) {}
         }
         return null
     }

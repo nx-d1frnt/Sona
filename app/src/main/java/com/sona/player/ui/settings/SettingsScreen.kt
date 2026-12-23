@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.sona.player.R
 import com.sona.player.analysis.LibraryAnalysisState
 import com.sona.player.data.model.Song
+import com.sona.player.data.repository.LyricsAnimationStyle
 import com.sona.player.data.repository.PlayerBackdropStyle
 import com.sona.player.data.repository.PlayerCoverLayout
 import com.sona.player.data.repository.PlayerCoverMotion
@@ -106,6 +107,7 @@ fun SettingsScreen(
     onUpdatePlayerCoverMotion: (PlayerCoverMotion) -> Unit = {},
     onUpdatePlayerBackdropStyle: (PlayerBackdropStyle) -> Unit = {},
     onUpdatePlayerProgressStyle: (PlayerProgressStyle) -> Unit = {},
+    onUpdateLyricsAnimationStyle: (LyricsAnimationStyle) -> Unit = {},
     onUpdateFetchOnlineLyrics: (Boolean) -> Unit = {},
     onUpdateLyricsWifiOnly: (Boolean) -> Unit = {},
     onResetSettings: () -> Unit,
@@ -286,7 +288,8 @@ fun SettingsScreen(
                                 onUpdatePlayerCoverLayout = onUpdatePlayerCoverLayout,
                                 onUpdatePlayerCoverMotion = onUpdatePlayerCoverMotion,
                                 onUpdatePlayerBackdropStyle = onUpdatePlayerBackdropStyle,
-                                onUpdatePlayerProgressStyle = onUpdatePlayerProgressStyle
+                                onUpdatePlayerProgressStyle = onUpdatePlayerProgressStyle,
+                                onUpdateLyricsAnimationStyle = onUpdateLyricsAnimationStyle
                             )
                         }
                         SettingsDestination.ABOUT -> {

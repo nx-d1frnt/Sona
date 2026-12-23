@@ -468,6 +468,7 @@ fun MainScreen(
                     onUpdatePlayerCoverMotion = { viewModel.updatePlayerCoverMotion(it) },
                     onUpdatePlayerBackdropStyle = { viewModel.updatePlayerBackdropStyle(it) },
                     onUpdatePlayerProgressStyle = { viewModel.updatePlayerProgressStyle(it) },
+                    onUpdateLyricsAnimationStyle = { viewModel.updateLyricsAnimationStyle(it) },
                     onUpdateFetchOnlineLyrics = { viewModel.updateFetchOnlineLyrics(it) },
                     onUpdateLyricsWifiOnly = { viewModel.updateLyricsWifiOnly(it) },
                     onResetSettings = { viewModel.resetSettings() },
@@ -1023,6 +1024,7 @@ fun MainScreen(
             coverMotion = settings.playerCoverMotion,
             backdropStyle = settings.playerBackdropStyle,
             progressStyle = settings.playerProgressStyle,
+            lyricsAnimationStyle = settings.lyricsAnimationStyle,
             isFavorite = currentSong != null && favorites.contains(currentSong.id),
             onToggleFavorite = { currentSong?.let { viewModel.toggleFavorite(it.id) } },
             onMoreClick = {
