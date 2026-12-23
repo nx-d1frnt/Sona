@@ -23,6 +23,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.sona.player.analysis.AutoAnalysisScheduler
+import com.sona.player.automix.AutomixMode
+import com.sona.player.automix.ManualSkipStyle
+import com.sona.player.automix.QueueBalance
+import com.sona.player.automix.TransitionStylePreset
 import com.sona.player.playback.AudioEffectsConfig
 import com.sona.player.playback.EqPreset
 import com.sona.player.playback.ReplayGainMode
@@ -59,11 +63,26 @@ enum class PlayerProgressStyle {
 
 data class UserSettings(
     // Automix settings
+    val defaultAutomixMode: AutomixMode = AutomixMode.AUTO_DJ,
     val transitionDurationSeconds: Int = 8,
     val automixPlaylistSize: Int = 50,
     val harmonicMixingStrict: Boolean = true,
     val avoidVocalClash: Boolean = true,
     val energyMatching: Boolean = true,
+    val transitionStylePreset: TransitionStylePreset = TransitionStylePreset.BALANCED,
+    val maxTempoShiftPercent: Int = 6,
+    val quantizeTransitionsToBars: Boolean = true,
+    val allowAutoMidMix: Boolean = true,
+    val minAutoTransitionPlaySeconds: Int = 45,
+    val maxIntroSkipSeconds: Int = 24,
+    val avoidRepeatArtists: Boolean = true,
+    val queueBalance: QueueBalance = QueueBalance.BALANCED,
+    val timbreMatching: Boolean = true,
+    val transitionLoudnessMatching: Boolean = true,
+    val vocalDuckingEnabled: Boolean = true,
+    val avoidRepeatedTransitionTools: Boolean = true,
+    val manualSkipStyle: ManualSkipStyle = ManualSkipStyle.QUICK_FADE,
+    val showTransitionBadges: Boolean = true,
     val autoAnalyzeOnChargingIdle: Boolean = false,
 
     // Library settings
@@ -120,11 +139,26 @@ class SettingsRepository(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     object PreferencesKeys {
+        val DEFAULT_AUTOMIX_MODE = stringPreferencesKey("automix_default_mode")
         val TRANSITION_DURATION = intPreferencesKey("automix_transition_duration")
         val AUTOMIX_PLAYLIST_SIZE = intPreferencesKey("automix_playlist_size")
         val HARMONIC_MIXING_STRICT = booleanPreferencesKey("automix_harmonic_mixing_strict")
         val AVOID_VOCAL_CLASH = booleanPreferencesKey("automix_avoid_vocal_clash")
         val ENERGY_MATCHING = booleanPreferencesKey("automix_energy_matching")
+        val TRANSITION_STYLE_PRESET = stringPreferencesKey("automix_transition_style_preset")
+        val MAX_TEMPO_SHIFT_PERCENT = intPreferencesKey("automix_max_tempo_shift_percent")
+        val QUANTIZE_TRANSITIONS_TO_BARS = booleanPreferencesKey("automix_quantize_transitions_to_bars")
+        val ALLOW_AUTO_MID_MIX = booleanPreferencesKey("automix_allow_auto_mid_mix")
+        val MIN_AUTO_TRANSITION_PLAY_SECONDS = intPreferencesKey("automix_min_auto_transition_play_seconds")
+        val MAX_INTRO_SKIP_SECONDS = intPreferencesKey("automix_max_intro_skip_seconds")
+        val AVOID_REPEAT_ARTISTS = booleanPreferencesKey("automix_avoid_repeat_artists")
+        val QUEUE_BALANCE = stringPreferencesKey("automix_queue_balance")
+        val TIMBRE_MATCHING = booleanPreferencesKey("automix_timbre_matching")
+        val TRANSITION_LOUDNESS_MATCHING = booleanPreferencesKey("automix_transition_loudness_matching")
+        val VOCAL_DUCKING_ENABLED = booleanPreferencesKey("automix_vocal_ducking_enabled")
+        val AVOID_REPEATED_TRANSITION_TOOLS = booleanPreferencesKey("automix_avoid_repeated_transition_tools")
+        val MANUAL_SKIP_STYLE = stringPreferencesKey("automix_manual_skip_style")
+        val SHOW_TRANSITION_BADGES = booleanPreferencesKey("automix_show_transition_badges")
         val AUTO_ANALYZE_ON_CHARGING_IDLE = booleanPreferencesKey("automix_auto_analyze_charging_idle")
 
         val BLACKLISTED_FOLDERS = stringSetPreferencesKey("library_blacklisted_folders")
@@ -192,12 +226,32 @@ class SettingsRepository(private val context: Context) {
                 ?.takeIf { it.size == 5 }
                 ?: eqPreset.gainsDb.toList()
 
+            val defaultAutomixMode = enumOrDefault(prefs[PreferencesKeys.DEFAULT_AUTOMIX_MODE], AutomixMode.AUTO_DJ)
+            val transitionStylePreset = enumOrDefault(prefs[PreferencesKeys.TRANSITION_STYLE_PRESET], TransitionStylePreset.BALANCED)
+            val queueBalance = enumOrDefault(prefs[PreferencesKeys.QUEUE_BALANCE], QueueBalance.BALANCED)
+            val manualSkipStyle = enumOrDefault(prefs[PreferencesKeys.MANUAL_SKIP_STYLE], ManualSkipStyle.QUICK_FADE)
+
             UserSettings(
+                defaultAutomixMode = defaultAutomixMode,
                 transitionDurationSeconds = prefs[PreferencesKeys.TRANSITION_DURATION] ?: 8,
                 automixPlaylistSize = prefs[PreferencesKeys.AUTOMIX_PLAYLIST_SIZE] ?: 50,
                 harmonicMixingStrict = prefs[PreferencesKeys.HARMONIC_MIXING_STRICT] ?: true,
                 avoidVocalClash = prefs[PreferencesKeys.AVOID_VOCAL_CLASH] ?: true,
                 energyMatching = prefs[PreferencesKeys.ENERGY_MATCHING] ?: true,
+                transitionStylePreset = transitionStylePreset,
+                maxTempoShiftPercent = (prefs[PreferencesKeys.MAX_TEMPO_SHIFT_PERCENT] ?: 6).coerceIn(0, 6),
+                quantizeTransitionsToBars = prefs[PreferencesKeys.QUANTIZE_TRANSITIONS_TO_BARS] ?: true,
+                allowAutoMidMix = prefs[PreferencesKeys.ALLOW_AUTO_MID_MIX] ?: true,
+                minAutoTransitionPlaySeconds = (prefs[PreferencesKeys.MIN_AUTO_TRANSITION_PLAY_SECONDS] ?: 45).coerceIn(15, 90),
+                maxIntroSkipSeconds = (prefs[PreferencesKeys.MAX_INTRO_SKIP_SECONDS] ?: 24).coerceIn(0, 24),
+                avoidRepeatArtists = prefs[PreferencesKeys.AVOID_REPEAT_ARTISTS] ?: true,
+                queueBalance = queueBalance,
+                timbreMatching = prefs[PreferencesKeys.TIMBRE_MATCHING] ?: true,
+                transitionLoudnessMatching = prefs[PreferencesKeys.TRANSITION_LOUDNESS_MATCHING] ?: true,
+                vocalDuckingEnabled = prefs[PreferencesKeys.VOCAL_DUCKING_ENABLED] ?: true,
+                avoidRepeatedTransitionTools = prefs[PreferencesKeys.AVOID_REPEATED_TRANSITION_TOOLS] ?: true,
+                manualSkipStyle = manualSkipStyle,
+                showTransitionBadges = prefs[PreferencesKeys.SHOW_TRANSITION_BADGES] ?: true,
                 autoAnalyzeOnChargingIdle = prefs[PreferencesKeys.AUTO_ANALYZE_ON_CHARGING_IDLE] ?: false,
                 blacklistedFolders = prefs[PreferencesKeys.BLACKLISTED_FOLDERS] ?: emptySet(),
                 artistSeparators = separators,
@@ -292,6 +346,96 @@ class SettingsRepository(private val context: Context) {
             context.dataStore.edit { prefs ->
                 prefs[PreferencesKeys.AVOID_VOCAL_CLASH] = enabled
             }
+        }
+    }
+
+    fun updateDefaultAutomixMode(mode: AutomixMode) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.DEFAULT_AUTOMIX_MODE] = mode.name }
+        }
+    }
+
+    fun updateTransitionStylePreset(preset: TransitionStylePreset) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.TRANSITION_STYLE_PRESET] = preset.name }
+        }
+    }
+
+    fun updateMaxTempoShiftPercent(percent: Int) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.MAX_TEMPO_SHIFT_PERCENT] = percent.coerceIn(0, 6) }
+        }
+    }
+
+    fun updateQuantizeTransitionsToBars(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.QUANTIZE_TRANSITIONS_TO_BARS] = enabled }
+        }
+    }
+
+    fun updateAllowAutoMidMix(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.ALLOW_AUTO_MID_MIX] = enabled }
+        }
+    }
+
+    fun updateMinAutoTransitionPlaySeconds(seconds: Int) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.MIN_AUTO_TRANSITION_PLAY_SECONDS] = seconds.coerceIn(15, 90) }
+        }
+    }
+
+    fun updateMaxIntroSkipSeconds(seconds: Int) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.MAX_INTRO_SKIP_SECONDS] = seconds.coerceIn(0, 24) }
+        }
+    }
+
+    fun updateAvoidRepeatArtists(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.AVOID_REPEAT_ARTISTS] = enabled }
+        }
+    }
+
+    fun updateQueueBalance(balance: QueueBalance) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.QUEUE_BALANCE] = balance.name }
+        }
+    }
+
+    fun updateTimbreMatching(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.TIMBRE_MATCHING] = enabled }
+        }
+    }
+
+    fun updateTransitionLoudnessMatching(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.TRANSITION_LOUDNESS_MATCHING] = enabled }
+        }
+    }
+
+    fun updateVocalDuckingEnabled(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.VOCAL_DUCKING_ENABLED] = enabled }
+        }
+    }
+
+    fun updateAvoidRepeatedTransitionTools(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.AVOID_REPEATED_TRANSITION_TOOLS] = enabled }
+        }
+    }
+
+    fun updateManualSkipStyle(style: ManualSkipStyle) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.MANUAL_SKIP_STYLE] = style.name }
+        }
+    }
+
+    fun updateShowTransitionBadges(enabled: Boolean) {
+        scope.launch {
+            context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_TRANSITION_BADGES] = enabled }
         }
     }
 

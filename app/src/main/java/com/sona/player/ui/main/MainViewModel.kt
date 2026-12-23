@@ -370,6 +370,18 @@ class MainViewModel(
         prefs.avoidVocalClash,
         prefs.energyMatching,
         prefs.transitionDurationMs ?: -1L,
+        prefs.transitionStylePreset.name,
+        prefs.maxTempoShiftPercent,
+        prefs.quantizeTransitionsToBars,
+        prefs.allowAutoMidMix,
+        prefs.minAutoTransitionPlaySeconds,
+        prefs.maxIntroSkipSeconds,
+        prefs.avoidRepeatArtists,
+        prefs.queueBalance.name,
+        prefs.timbreMatching,
+        prefs.transitionLoudnessMatching,
+        prefs.vocalDuckingEnabled,
+        prefs.avoidRepeatedTransitionTools,
         analysisCompleted,
         blacklisted.joinToString(",")
     ).joinToString("|")
@@ -437,11 +449,29 @@ class MainViewModel(
     }
     fun cancelLibraryAnalysis() = playerManager.cancelLibraryAnalysis()
 
+    fun updateDefaultAutomixMode(mode: com.sona.player.automix.AutomixMode) {
+        settingsRepository.updateDefaultAutomixMode(mode)
+        playerManager.setAutomixMode(mode)
+    }
     fun updateTransitionDuration(durationSec: Int) = settingsRepository.updateTransitionDuration(durationSec)
     fun updateAutomixPlaylistSize(size: Int) = settingsRepository.updateAutomixPlaylistSize(size)
     fun updateHarmonicMixingStrict(enabled: Boolean) = settingsRepository.updateHarmonicMixingStrict(enabled)
     fun updateAvoidVocalClash(enabled: Boolean) = settingsRepository.updateAvoidVocalClash(enabled)
     fun updateEnergyMatching(enabled: Boolean) = settingsRepository.updateEnergyMatching(enabled)
+    fun updateTransitionStylePreset(preset: com.sona.player.automix.TransitionStylePreset) = settingsRepository.updateTransitionStylePreset(preset)
+    fun updateMaxTempoShiftPercent(percent: Int) = settingsRepository.updateMaxTempoShiftPercent(percent)
+    fun updateQuantizeTransitionsToBars(enabled: Boolean) = settingsRepository.updateQuantizeTransitionsToBars(enabled)
+    fun updateAllowAutoMidMix(enabled: Boolean) = settingsRepository.updateAllowAutoMidMix(enabled)
+    fun updateMinAutoTransitionPlaySeconds(seconds: Int) = settingsRepository.updateMinAutoTransitionPlaySeconds(seconds)
+    fun updateMaxIntroSkipSeconds(seconds: Int) = settingsRepository.updateMaxIntroSkipSeconds(seconds)
+    fun updateAvoidRepeatArtists(enabled: Boolean) = settingsRepository.updateAvoidRepeatArtists(enabled)
+    fun updateQueueBalance(balance: com.sona.player.automix.QueueBalance) = settingsRepository.updateQueueBalance(balance)
+    fun updateTimbreMatching(enabled: Boolean) = settingsRepository.updateTimbreMatching(enabled)
+    fun updateTransitionLoudnessMatching(enabled: Boolean) = settingsRepository.updateTransitionLoudnessMatching(enabled)
+    fun updateVocalDuckingEnabled(enabled: Boolean) = settingsRepository.updateVocalDuckingEnabled(enabled)
+    fun updateAvoidRepeatedTransitionTools(enabled: Boolean) = settingsRepository.updateAvoidRepeatedTransitionTools(enabled)
+    fun updateManualSkipStyle(style: com.sona.player.automix.ManualSkipStyle) = settingsRepository.updateManualSkipStyle(style)
+    fun updateShowTransitionBadges(enabled: Boolean) = settingsRepository.updateShowTransitionBadges(enabled)
     fun updateAutoAnalyzeOnChargingIdle(enabled: Boolean) = settingsRepository.updateAutoAnalyzeOnChargingIdle(enabled)
     fun updateDismissedAnalysisBanner(dismissed: Boolean) = settingsRepository.updateDismissedAnalysisBanner(dismissed)
     fun toggleFolderBlacklist(folderPath: String, blacklisted: Boolean) = settingsRepository.setFolderBlacklisted(folderPath, blacklisted)

@@ -1,12 +1,42 @@
 package com.sona.player.automix
 
+/** Controls which DJ transition tools the planner allows and prefers. */
+enum class TransitionStylePreset { SMOOTH, BALANCED, CLUB }
+
+/** Balances transition smoothness against queue variety in Smart Shuffle / Smart Mixes. */
+enum class QueueBalance { TRANSITIONS, BALANCED, VARIETY }
+
+/** Controls manual Next / Skip behavior while Automix is active. */
+enum class ManualSkipStyle { FULL_TRANSITION, QUICK_FADE, INSTANT }
+
 /** Immutable planning inputs shared by playback, queue ranking and previews. */
 data class AutomixPreferences(
     val transitionDurationMs: Long? = null,
     val harmonicMixingStrict: Boolean = true,
     val avoidVocalClash: Boolean = true,
-    val energyMatching: Boolean = true
-)
+    val energyMatching: Boolean = true,
+    val transitionStylePreset: TransitionStylePreset = TransitionStylePreset.BALANCED,
+    val maxTempoShiftPercent: Int = 6,
+    val quantizeTransitionsToBars: Boolean = true,
+    val allowAutoMidMix: Boolean = true,
+    val minAutoTransitionPlaySeconds: Int = 45,
+    val maxIntroSkipSeconds: Int = 24,
+    val avoidRepeatArtists: Boolean = true,
+    val queueBalance: QueueBalance = QueueBalance.BALANCED,
+    val timbreMatching: Boolean = true,
+    val transitionLoudnessMatching: Boolean = true,
+    val vocalDuckingEnabled: Boolean = true,
+    val avoidRepeatedTransitionTools: Boolean = true
+) {
+    val minAutoTransitionPlayMs: Long
+        get() = minAutoTransitionPlaySeconds.coerceIn(15, 90) * 1000L
+
+    val maxIntroSkipMs: Long
+        get() = maxIntroSkipSeconds.coerceIn(0, 24) * 1000L
+
+    val maxTempoShiftFraction: Float
+        get() = maxTempoShiftPercent.coerceIn(0, 6) / 100f
+}
 
 /** Frozen for a shuffle session so background batches and previews remain reproducible. */
 data class SmartShuffleSession(
@@ -216,5 +246,17 @@ fun com.sona.player.data.repository.UserSettings.automixPreferences() = AutomixP
     transitionDurationMs = transitionDurationSeconds.coerceIn(4, 16) * 1000L,
     harmonicMixingStrict = harmonicMixingStrict,
     avoidVocalClash = avoidVocalClash,
-    energyMatching = energyMatching
+    energyMatching = energyMatching,
+    transitionStylePreset = transitionStylePreset,
+    maxTempoShiftPercent = maxTempoShiftPercent.coerceIn(0, 6),
+    quantizeTransitionsToBars = quantizeTransitionsToBars,
+    allowAutoMidMix = allowAutoMidMix,
+    minAutoTransitionPlaySeconds = minAutoTransitionPlaySeconds.coerceIn(15, 90),
+    maxIntroSkipSeconds = maxIntroSkipSeconds.coerceIn(0, 24),
+    avoidRepeatArtists = avoidRepeatArtists,
+    queueBalance = queueBalance,
+    timbreMatching = timbreMatching,
+    transitionLoudnessMatching = transitionLoudnessMatching,
+    vocalDuckingEnabled = vocalDuckingEnabled,
+    avoidRepeatedTransitionTools = avoidRepeatedTransitionTools
 )

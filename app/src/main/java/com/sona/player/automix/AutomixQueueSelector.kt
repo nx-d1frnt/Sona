@@ -91,21 +91,26 @@ object AutomixQueueSelector {
             val candidateAnalysis = analysisProvider(candidate.id) ?: continue
             val rawScore = computeCompatibilityScore(currentAnalysis, candidateAnalysis, currentBpm, preferences)
             val candidateArtist = normalizeArtist(candidate.artist)
-            val artistPenalty = when {
+            val artistPenalty = if (preferences.avoidRepeatArtists) when {
                 candidateArtist != null && candidateArtist == currentArtist -> 0.18f
                 candidateArtist != null && candidateArtist in nearArtists -> 0.10f
                 candidateArtist != null && candidateArtist in olderArtists -> 0.05f
                 else -> 0f
-            }
+            } else 0f
             val candidateAlbum = normalizeAlbum(candidate.album)
-            val albumPenalty = when {
+            val albumPenalty = if (preferences.avoidRepeatArtists) when {
                 candidateAlbum != null && candidateAlbum == currentAlbum -> 0.08f
                 candidateAlbum != null && candidateAlbum in recentAlbums -> 0.04f
                 else -> 0f
+            } else 0f
+            val recentPenalty = if (preferences.avoidRepeatArtists && candidate.id in session.recentlyPlayedIds) 0.12f else 0f
+            val duplicatePenalty = if (preferences.avoidRepeatArtists && recordingKey(candidate) in recentRecordings) 0.25f else 0f
+            val rawWeight = when (preferences.queueBalance) {
+                QueueBalance.TRANSITIONS -> 0.30f
+                QueueBalance.BALANCED -> 0.40f
+                QueueBalance.VARIETY -> 0.50f
             }
-            val recentPenalty = if (candidate.id in session.recentlyPlayedIds) 0.12f else 0f
-            val duplicatePenalty = if (recordingKey(candidate) in recentRecordings) 0.25f else 0f
-            val selectionScore = rawScore * 0.4f - artistPenalty - albumPenalty - recentPenalty - duplicatePenalty
+            val selectionScore = rawScore * rawWeight - artistPenalty - albumPenalty - recentPenalty - duplicatePenalty
             candidates += ScoredCandidate(idx, candidate, candidateAnalysis, rawScore, selectionScore)
         }
 
@@ -126,17 +131,26 @@ object AutomixQueueSelector {
                         }
                     if (bestContinuation != null) (bestContinuation - 0.5f) * 0.12f else 0f
                 } else 0f
-                candidate.copy(selectionScore = candidate.selectionScore + planScore * 0.6f + lookaheadBonus)
+                val planWeight = when (preferences.queueBalance) {
+                    QueueBalance.TRANSITIONS -> 0.70f
+                    QueueBalance.BALANCED -> 0.60f
+                    QueueBalance.VARIETY -> 0.50f
+                }
+                candidate.copy(selectionScore = candidate.selectionScore + planScore * planWeight + lookaheadBonus)
             }
         val chosen = if (plannedCandidates.isNotEmpty()) {
             val maxSel = plannedCandidates.maxOf { it.selectionScore }
-            // Keep top candidates within 4.5% of the best score (up to 4 tracks) and pick
-            // deterministically using the current song & queue context to prevent greedy loops
-            // over the same "universal" tracks while keeping queue previews stable.
+            val (poolDelta, poolLimit) = when (preferences.queueBalance) {
+                QueueBalance.TRANSITIONS -> 0.015f to 2
+                QueueBalance.BALANCED -> 0.045f to 4
+                QueueBalance.VARIETY -> 0.09f to 6
+            }
+            // Keep top candidates within poolDelta of the best score and pick deterministically
+            // using the current song & queue context to prevent greedy loops while keeping previews stable.
             val topPool = plannedCandidates
-                .filter { it.selectionScore >= maxSel - 0.045f }
+                .filter { it.selectionScore >= maxSel - poolDelta }
                 .sortedWith(compareByDescending<ScoredCandidate> { it.selectionScore }.thenBy { it.song.id })
-                .take(4)
+                .take(poolLimit)
             val seed = (currentSong.id * 31L + currentIndex * 17L + session.seed).let { (it xor (it ushr 32)).toInt() }
             val pickIdx = Math.floorMod(seed, topPool.size)
             topPool[pickIdx]
@@ -415,7 +429,7 @@ object AutomixQueueSelector {
         val dynamicsWeight = if (crestA != null && crestB != null) DYNAMICS_WEIGHT else 0f
         val dynamicsScore = if (crestA != null && crestB != null) (1f - abs(crestA - crestB) / 14f).coerceIn(0.25f, 1f) else 0f
 
-        val timbreWeight = if (current.hasTimbre && candidate.hasTimbre) TIMBRE_WEIGHT else 0f
+        val timbreWeight = if (preferences.timbreMatching && current.hasTimbre && candidate.hasTimbre) TIMBRE_WEIGHT else 0f
         val timbreScore = if (current.hasTimbre && candidate.hasTimbre) {
             val timbreDist = 0.55f * abs(current.spectralCentroid - candidate.spectralCentroid) +
                 0.45f * abs(current.spectralFlatness - candidate.spectralFlatness)
@@ -476,9 +490,10 @@ object AutomixQueueSelector {
             min(keyA.confidence, keyB.confidence) >= 0.55f &&
             MusicalKey.compatibility(keyA, keyB) <= 0.35f
 
+        val style = preferences.transitionStylePreset
         return when {
             // 0. Vinyl Brake / Tape Stop when transitioning from high energy down to chill with wide tempo gap
-            outEnergy >= 0.65f && inEnergy <= 0.48f && directDiff > 0.15f ->
+            style != TransitionStylePreset.SMOOTH && outEnergy >= 0.65f && inEnergy <= 0.48f && directDiff > 0.15f ->
                 AutomixTransitionTool.VINYL_BRAKE
 
             // 1. Half/Double-Time Harmonic Bridge when tracks are near 2x or 0.5x BPM
@@ -486,7 +501,8 @@ object AutomixQueueSelector {
                 AutomixTransitionTool.HALF_DOUBLE_TIME_BRIDGE
 
             // 2. High-Pass Tension Riser + Echo Slam when jumping up in energy
-            energyDelta >= 0.12f || (energyDelta >= 0.05f && inEnergy >= 0.76f && bpmB >= 126f) ->
+            style != TransitionStylePreset.SMOOTH &&
+                (energyDelta >= 0.12f || (energyDelta >= 0.05f && inEnergy >= 0.76f && bpmB >= 126f)) ->
                 AutomixTransitionTool.HIGH_PASS_RISER_SLAM
 
             // 3. Resonant LPF + Stereo Echo Wash when dropping energy, bridging wider BPM gaps, or clashing keys
@@ -498,6 +514,7 @@ object AutomixQueueSelector {
                 AutomixTransitionTool.SILKY_WARM_ISOLATOR
 
             // 5. Classic Club Bass Swap + Exponential LPF Sweep for matched-tempo grooves
+            style == TransitionStylePreset.SMOOTH -> AutomixTransitionTool.SILKY_WARM_ISOLATOR
             else -> AutomixTransitionTool.BASS_SWAP_DROP
         }
     }
@@ -543,8 +560,13 @@ object AutomixQueueSelector {
      * Calculates pitch-preserving playback speed ratios (up to ±6%) so two tracks
      * lock BPM during the transition, then glide smoothly back to 1.0x.
      */
-    fun computeTempoSyncRatios(bpmOut: Float, bpmIn: Float): Pair<Float, Float> {
-        if (bpmOut <= 0f || bpmIn <= 0f) return 1.0f to 1.0f
+    fun computeTempoSyncRatios(
+        bpmOut: Float,
+        bpmIn: Float,
+        maxShiftFraction: Float = 0.06f
+    ): Pair<Float, Float> {
+        val maxShift = maxShiftFraction.coerceIn(0f, 0.06f)
+        if (maxShift <= 0f || bpmOut <= 0f || bpmIn <= 0f) return 1.0f to 1.0f
 
         val candidates = floatArrayOf(bpmIn, bpmIn * 2f, bpmIn * 0.5f)
         var closestEffectiveBpmIn = bpmIn
@@ -559,18 +581,20 @@ object AutomixQueueSelector {
         }
 
         val relDiff = minDelta / bpmOut
-        // If BPMs are within 11%, lock them together (clamped to ±6% max shift per deck)
+        // If BPMs are within 11%, lock them together (clamped to ±maxShift per deck)
         if (relDiff > 0.11f) {
-            // Even for wider BPM differences, apply a gentle ±3% nudge toward each other
-            val nudgeOut = if (closestEffectiveBpmIn > bpmOut) 1.025f else 0.975f
-            val nudgeIn = if (bpmOut > closestEffectiveBpmIn) 1.025f else 0.975f
+            val nudge = min(0.025f, maxShift)
+            val nudgeOut = if (closestEffectiveBpmIn > bpmOut) 1f + nudge else 1f - nudge
+            val nudgeIn = if (bpmOut > closestEffectiveBpmIn) 1f + nudge else 1f - nudge
             return nudgeOut to nudgeIn
         }
 
-        // Bias toward the already-playing outgoing deck to avoid an abrupt speed lurch, clamped to [0.94f .. 1.06f]
+        // Bias toward the already-playing outgoing deck to avoid an abrupt speed lurch
+        val minRatio = 1f - maxShift
+        val maxRatio = 1f + maxShift
         val targetMidBpm = bpmOut * 0.70f + closestEffectiveBpmIn * 0.30f
-        val outRatio = (targetMidBpm / bpmOut).coerceIn(0.94f, 1.06f)
-        val inRatio = (targetMidBpm / closestEffectiveBpmIn).coerceIn(0.94f, 1.06f)
+        val outRatio = (targetMidBpm / bpmOut).coerceIn(minRatio, maxRatio)
+        val inRatio = (targetMidBpm / closestEffectiveBpmIn).coerceIn(minRatio, maxRatio)
 
         return outRatio to inRatio
     }

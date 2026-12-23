@@ -42,11 +42,15 @@ class AutomixPreferencesTest {
         val b = track(2).copy(vocalSections = a.vocalSections)
         val enabled = TransitionPlanner.plan(a, b, AutomixMode.CLASSIC_OUTRO)
         val disabled = TransitionPlanner.plan(a, b, AutomixMode.CLASSIC_OUTRO,
-            preferences = AutomixPreferences(avoidVocalClash = false))
+            preferences = AutomixPreferences(avoidVocalClash = false, vocalDuckingEnabled = false))
+        val duckOnly = TransitionPlanner.plan(a, b, AutomixMode.CLASSIC_OUTRO,
+            preferences = AutomixPreferences(avoidVocalClash = false, vocalDuckingEnabled = true))
         assertTrue(enabled.vocalDuckingActive)
         assertEquals(AutomixTransitionTool.ECHO_OUT, enabled.tool)
         assertFalse(disabled.vocalDuckingActive)
         assertNotEquals(AutomixTransitionTool.ECHO_OUT, disabled.tool)
+        assertTrue(duckOnly.vocalDuckingActive)
+        assertNotEquals(AutomixTransitionTool.ECHO_OUT, duckOnly.tool)
     }
 
     @Test fun disablingEnergyAndHarmonyRemovesTheirRankingPenalty() {
@@ -79,5 +83,85 @@ class AutomixPreferencesTest {
         assertEquals(AutomixTransitionTool.SILKY_WARM_ISOLATOR, plan.tool)
         assertEquals(1f, plan.outgoingTempoRatio, 0f)
         assertEquals(1f, plan.incomingTempoRatio, 0f)
+    }
+
+    @Test fun newAutomixPreferencesMapAndClampProperly() {
+        val prefs = UserSettings(
+            transitionStylePreset = TransitionStylePreset.SMOOTH,
+            maxTempoShiftPercent = 99,
+            quantizeTransitionsToBars = false,
+            allowAutoMidMix = false,
+            minAutoTransitionPlaySeconds = 5,
+            maxIntroSkipSeconds = 99,
+            avoidRepeatArtists = false,
+            queueBalance = QueueBalance.VARIETY,
+            timbreMatching = false,
+            transitionLoudnessMatching = false,
+            vocalDuckingEnabled = false,
+            avoidRepeatedTransitionTools = false
+        ).automixPreferences()
+        assertEquals(TransitionStylePreset.SMOOTH, prefs.transitionStylePreset)
+        assertEquals(6, prefs.maxTempoShiftPercent)
+        assertFalse(prefs.quantizeTransitionsToBars)
+        assertFalse(prefs.allowAutoMidMix)
+        assertEquals(15, prefs.minAutoTransitionPlaySeconds)
+        assertEquals(24, prefs.maxIntroSkipSeconds)
+        assertFalse(prefs.avoidRepeatArtists)
+        assertEquals(QueueBalance.VARIETY, prefs.queueBalance)
+        assertFalse(prefs.timbreMatching)
+        assertFalse(prefs.transitionLoudnessMatching)
+        assertFalse(prefs.vocalDuckingEnabled)
+        assertFalse(prefs.avoidRepeatedTransitionTools)
+    }
+
+    @Test fun smoothPresetAvoidsAggressiveTools() {
+        val highEnergy = track(1).copy(energy = 0.85f)
+        val chill = track(2).copy(
+            bpm = 90f,
+            energy = 0.30f,
+            beatSections = listOf(BeatSection(0, 300_000, 90f, 0.95f, (0L..300_000L step 667L).toList()))
+        )
+        val tool = AutomixQueueSelector.selectOptimalTransitionTool(
+            highEnergy, chill, preferences = AutomixPreferences(transitionStylePreset = TransitionStylePreset.SMOOTH)
+        )
+        assertNotEquals(AutomixTransitionTool.VINYL_BRAKE, tool)
+        assertNotEquals(AutomixTransitionTool.HIGH_PASS_RISER_SLAM, tool)
+    }
+
+    @Test fun tempoSyncShiftLimitAndZeroDisableSync() {
+        val (outOff, inOff) = AutomixQueueSelector.computeTempoSyncRatios(120f, 128f, maxShiftFraction = 0f)
+        assertEquals(1f, outOff, 0f)
+        assertEquals(1f, inOff, 0f)
+        val (outLimited, inLimited) = AutomixQueueSelector.computeTempoSyncRatios(120f, 132f, maxShiftFraction = 0.03f)
+        assertTrue(outLimited in 0.97f..1.03f)
+        assertTrue(inLimited in 0.97f..1.03f)
+    }
+
+    @Test fun disablingQuantizeKeepsExactDurationAndZeroIntroSkipForcesZeroCue() {
+        val a = track(1)
+        val b = track(2).copy(cueInMs = 15_000L, deepCueInMs = 20_000L)
+        val plan = TransitionPlanner.plan(
+            a, b, AutomixMode.CLASSIC_OUTRO,
+            preferences = AutomixPreferences(
+                transitionDurationMs = 7_300L,
+                quantizeTransitionsToBars = false,
+                maxIntroSkipSeconds = 0
+            )
+        )
+        assertEquals(7_300L, plan.durationMs)
+        assertEquals(0L, plan.cueInMs)
+    }
+
+    @Test fun disablingAutoMidMixForcesOutro() {
+        val a = track(1).copy(
+            midMixOutMs = 175_000L,
+            midMixConfidence = 0.95f,
+            vocalSections = listOf(VocalSection(0, 300_000, 0.05f))
+        )
+        val b = track(2)
+        val midAllowed = TransitionPlanner.plan(a, b, AutomixMode.AUTO_DJ, preferences = AutomixPreferences(allowAutoMidMix = true))
+        val midBlocked = TransitionPlanner.plan(a, b, AutomixMode.AUTO_DJ, preferences = AutomixPreferences(allowAutoMidMix = false))
+        assertTrue(midAllowed.mixOutMs < 210_000L)
+        assertTrue(midBlocked.mixOutMs >= 210_000L)
     }
 }

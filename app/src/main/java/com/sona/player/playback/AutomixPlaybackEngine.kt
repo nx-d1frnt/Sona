@@ -254,6 +254,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     private val smartQueueProgress = SmartQueueProgress()
     private var globalPreferences = AutomixPreferences(transitionDurationMs = 8000L)
     private var preferences = AutomixPreferences(transitionDurationMs = 8000L)
+    private var defaultAutomixMode = AutomixMode.AUTO_DJ
+    private var manualSkipStyle = com.sona.player.automix.ManualSkipStyle.QUICK_FADE
     private var activePlaylistId: Long? = null
     private var playlistDurationOverrideMs: Long? = null
     private var savedModeBeforePlaylistOverride: AutomixMode? = null
@@ -359,6 +361,14 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                     while (crossfadeJob?.isActive == true) delay(100L)
                     globalPreferences = it
                     applyAutomixPreferences(effectivePreferences())
+                }
+        }
+        scope.launch {
+            SettingsRepository.getInstance(context).settingsFlow
+                .map { it.defaultAutomixMode to it.manualSkipStyle }
+                .distinctUntilChanged().collectLatest { (defMode, skipStyle) ->
+                    defaultAutomixMode = defMode
+                    manualSkipStyle = skipStyle
                 }
         }
         scope.launch {
@@ -879,8 +889,17 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val nextIdx = curIdx + 1
         val nextSong = playlist.getOrNull(nextIdx)
         if (_playerState.value.automix.isEnabled && activeDeck.isPlaying && nextSong != null) {
-            // Preserve the DJ Automix transition even when manually skipping to the next track!
-            startCrossfadeTransition(nextIdx, nextSong, customDurationMs = 5500L)
+            when (manualSkipStyle) {
+                com.sona.player.automix.ManualSkipStyle.INSTANT -> {
+                    if (activeDeck.hasNextMediaItem()) activeDeck.seekToNextMediaItem()
+                }
+                com.sona.player.automix.ManualSkipStyle.QUICK_FADE -> {
+                    startCrossfadeTransition(nextIdx, nextSong, customDurationMs = 3000L)
+                }
+                com.sona.player.automix.ManualSkipStyle.FULL_TRANSITION -> {
+                    startCrossfadeTransition(nextIdx, nextSong, customDurationMs = preferences.transitionDurationMs ?: 5500L)
+                }
+            }
             return
         }
         if (activeDeck.hasNextMediaItem()) {
@@ -1290,7 +1309,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             AutomixMode.AUTO_DJ -> AutomixMode.CLASSIC_OUTRO
             AutomixMode.CLASSIC_OUTRO -> AutomixMode.QUICK_MID_MIX
             AutomixMode.QUICK_MID_MIX -> AutomixMode.OFF
-            AutomixMode.OFF -> AutomixMode.AUTO_DJ
+            AutomixMode.OFF -> defaultAutomixMode.takeIf { it != AutomixMode.OFF } ?: AutomixMode.AUTO_DJ
         }
         val newEnabled = (nextMode != AutomixMode.OFF)
         if (!newEnabled && crossfadeJob?.isActive == true) {
@@ -1778,7 +1797,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
         // Do not block a short/seeked track's outro indefinitely, while preserving
         // the 45-second requirement for automatic middle exits.
-        if (!listeningGuard.allowsAutomaticTransition(durationMs - positionMs)) return
+        if (!listeningGuard.allowsAutomaticTransition(durationMs - positionMs, preferences.minAutoTransitionPlayMs)) return
 
         if (durationMs < 20_000L) return // Skip Automix for very short audio clips
 
@@ -1812,7 +1831,12 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         else null
         if (isPrebufferedForIndex == nextIndex && prebufferedSongId == nextSong.id && prebufferedPlan == plan) return
         val cueInMs = if (isStandardCrossfade) 0L else {
-            plan?.cueInMs ?: customOverride?.cueInMs ?: nextAnalysis?.effectiveCueInMs(mode, curEnergy, curAnalysis) ?: 0L
+            plan?.cueInMs ?: customOverride?.cueInMs ?: nextAnalysis?.effectiveCueInMs(
+                mode, curEnergy, curAnalysis,
+                avoidVocalClash = preferences.avoidVocalClash,
+                maxIntroSkipMs = preferences.maxIntroSkipMs,
+                minPlayedMs = preferences.minAutoTransitionPlayMs
+            ) ?: 0L
         }
 
         val items = buildMediaItems(playlist)
@@ -1827,7 +1851,10 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         inactiveDeck.playbackParameters = playbackParams(preInTempo, prePreservePitch)
         getEqForDeck(inactiveDeck).resetEq()
         getEqForDeck(inactiveDeck).setCrossfadeGain(0f, immediate = true)
-        getEqForDeck(inactiveDeck).setNormalizationGain(plan?.incomingGain ?: LoudnessNormalizer.gain(nextAnalysis), 0L)
+        getEqForDeck(inactiveDeck).setNormalizationGain(
+            plan?.incomingGain ?: if (preferences.transitionLoudnessMatching) LoudnessNormalizer.gain(nextAnalysis) else 1f,
+            0L
+        )
         inactiveDeck.setMediaItems(items, nextIndex, cueInMs)
         inactiveDeck.prepare()
         isPrebufferedForIndex = nextIndex
@@ -1906,8 +1933,8 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 durationMs = customDurationMs ?: customOverride?.durationMs ?: planningPrefs.transitionDurationMs ?: 10_500L,
                 outgoingTempoRatio = customOverride?.outgoingSpeedRatio?.takeIf { it.isFinite() }?.coerceIn(0.75f, 1.35f) ?: 1f,
                 incomingTempoRatio = customOverride?.incomingSpeedRatio?.takeIf { it.isFinite() }?.coerceIn(0.75f, 1.35f) ?: 1f,
-                outgoingGain = LoudnessNormalizer.transitionGain(curAnalysis, null),
-                incomingGain = LoudnessNormalizer.transitionGain(nextAnalysis, null)
+                outgoingGain = if (planningPrefs.transitionLoudnessMatching) LoudnessNormalizer.transitionGain(curAnalysis, null) else 1f,
+                incomingGain = if (planningPrefs.transitionLoudnessMatching) LoudnessNormalizer.transitionGain(nextAnalysis, null) else 1f
             )
             val targetCueInMs = plan.cueInMs
             if (kotlin.math.abs(incomingDeck.currentPosition - targetCueInMs) > 80L) {

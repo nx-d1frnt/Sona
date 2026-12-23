@@ -308,13 +308,13 @@ object SmartMixGenerator {
                     currentPrecomputed, cand.precomputed, preferences = preferences
                 )
 
-                val artistPenalty = when {
+                val artistPenalty = if (preferences.avoidRepeatArtists) when {
                     cand.artist != null && cand.artist == currentArtist -> 0.28f
                     cand.artist != null && cand.artist in recentArtists -> 0.12f
                     else -> 0f
-                }
-                val albumPenalty = if (cand.album != null && cand.album in recentAlbums) 0.06f else 0f
-                val duplicatePenalty = if (cand.recordingKey != null && cand.recordingKey in recentRecordings) 0.25f else 0f
+                } else 0f
+                val albumPenalty = if (preferences.avoidRepeatArtists && cand.album != null && cand.album in recentAlbums) 0.06f else 0f
+                val duplicatePenalty = if (preferences.avoidRepeatArtists && cand.recordingKey != null && cand.recordingKey in recentRecordings) 0.25f else 0f
 
                 val arcPenalty = if (energyTarget != null) arcWeight * abs(cand.precomputed.analysis.energy - energyTarget) else 0f
 

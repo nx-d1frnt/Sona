@@ -86,6 +86,7 @@ fun AutomixQueueSheet(
     onToggleAutomix: () -> Unit,
     onDismiss: () -> Unit,
     onSaveAsSmartPlaylist: (() -> Unit)? = null,
+    showTransitionBadges: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -299,7 +300,7 @@ fun AutomixQueueSheet(
                             } else {
                                 rowContent()
                             }
-                        } else if (automixState.isEnabled) {
+                        } else if (automixState.isEnabled && showTransitionBadges) {
                             val nextSongInQueue = queue[index + 1]
                             val savedTransition = automixState.savedTransitions[SavedTransition.key(track.id, nextSongInQueue.id)]
                             val isLiveTransitionHere = automixState.isTransitioning && (

@@ -18,21 +18,34 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,18 +62,38 @@ import androidx.core.content.ContextCompat
 import com.sona.player.R
 import com.sona.player.analysis.AnalysisEtaEstimator
 import com.sona.player.analysis.LibraryAnalysisState
+import com.sona.player.automix.AutomixMode
+import com.sona.player.automix.ManualSkipStyle
+import com.sona.player.automix.QueueBalance
+import com.sona.player.automix.TransitionStylePreset
 import com.sona.player.data.repository.UserSettings
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AutomixSettingsSubPage(
     settings: UserSettings,
     analysisState: LibraryAnalysisState,
     canAnalyze: Boolean,
+    onUpdateDefaultAutomixMode: (AutomixMode) -> Unit = {},
     onUpdateTransitionDuration: (Int) -> Unit,
     onUpdateAutomixPlaylistSize: (Int) -> Unit,
     onUpdateHarmonicMixingStrict: (Boolean) -> Unit,
     onUpdateAvoidVocalClash: (Boolean) -> Unit,
     onUpdateEnergyMatching: (Boolean) -> Unit,
+    onUpdateTransitionStylePreset: (TransitionStylePreset) -> Unit = {},
+    onUpdateMaxTempoShiftPercent: (Int) -> Unit = {},
+    onUpdateQuantizeTransitionsToBars: (Boolean) -> Unit = {},
+    onUpdateAllowAutoMidMix: (Boolean) -> Unit = {},
+    onUpdateMinAutoTransitionPlaySeconds: (Int) -> Unit = {},
+    onUpdateMaxIntroSkipSeconds: (Int) -> Unit = {},
+    onUpdateAvoidRepeatArtists: (Boolean) -> Unit = {},
+    onUpdateQueueBalance: (QueueBalance) -> Unit = {},
+    onUpdateTimbreMatching: (Boolean) -> Unit = {},
+    onUpdateTransitionLoudnessMatching: (Boolean) -> Unit = {},
+    onUpdateVocalDuckingEnabled: (Boolean) -> Unit = {},
+    onUpdateAvoidRepeatedTransitionTools: (Boolean) -> Unit = {},
+    onUpdateManualSkipStyle: (ManualSkipStyle) -> Unit = {},
+    onUpdateShowTransitionBadges: (Boolean) -> Unit = {},
     onUpdateAutoAnalyzeOnChargingIdle: (Boolean) -> Unit,
     onStartAnalysis: (Boolean) -> Unit,
     onCancelAnalysis: () -> Unit,
@@ -332,8 +365,251 @@ fun AutomixSettingsSubPage(
                 icon = Icons.Rounded.Bolt,
                 checked = settings.energyMatching,
                 onCheckedChange = onUpdateEnergyMatching,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_timbre_title),
+                subtitle = stringResource(R.string.settings_automix_timbre_desc),
+                icon = Icons.Rounded.MusicNote,
+                checked = settings.timbreMatching,
+                onCheckedChange = onUpdateTimbreMatching,
                 position = ConnectedPosition.Bottom
             )
+        }
+
+        // Playback & Transition Behavior
+        ExpressiveSettingsGroup(title = stringResource(R.string.settings_automix_group_behavior)) {
+            AutomixSegmentedItem(
+                title = stringResource(R.string.settings_automix_default_mode_title),
+                subtitle = stringResource(R.string.settings_automix_default_mode_desc),
+                icon = Icons.Rounded.AutoAwesome,
+                options = listOf(
+                    AutomixMode.AUTO_DJ to stringResource(R.string.settings_automix_mode_auto),
+                    AutomixMode.CLASSIC_OUTRO to stringResource(R.string.settings_automix_mode_outro),
+                    AutomixMode.QUICK_MID_MIX to stringResource(R.string.settings_automix_mode_mid),
+                    AutomixMode.OFF to stringResource(R.string.settings_automix_mode_off)
+                ),
+                selected = settings.defaultAutomixMode,
+                onSelect = onUpdateDefaultAutomixMode,
+                position = ConnectedPosition.Top
+            )
+
+            AutomixSegmentedItem(
+                title = stringResource(R.string.settings_automix_style_title),
+                subtitle = stringResource(R.string.settings_automix_style_desc),
+                icon = Icons.Rounded.Tune,
+                options = listOf(
+                    TransitionStylePreset.SMOOTH to stringResource(R.string.settings_automix_style_smooth),
+                    TransitionStylePreset.BALANCED to stringResource(R.string.settings_automix_style_balanced),
+                    TransitionStylePreset.CLUB to stringResource(R.string.settings_automix_style_club)
+                ),
+                selected = settings.transitionStylePreset,
+                onSelect = onUpdateTransitionStylePreset,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSliderItem(
+                title = stringResource(R.string.settings_automix_tempo_sync_title),
+                subtitle = stringResource(R.string.settings_automix_tempo_sync_desc),
+                icon = Icons.Rounded.Speed,
+                value = settings.maxTempoShiftPercent.toFloat(),
+                valueRange = 0f..6f,
+                steps = 5,
+                valueLabel = if (settings.maxTempoShiftPercent == 0) {
+                    stringResource(R.string.settings_automix_tempo_sync_off)
+                } else {
+                    stringResource(R.string.settings_automix_tempo_sync_value, settings.maxTempoShiftPercent)
+                },
+                onValueChange = { onUpdateMaxTempoShiftPercent(it.toInt()) },
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_quantize_bars_title),
+                subtitle = stringResource(R.string.settings_automix_quantize_bars_desc),
+                icon = Icons.Rounded.Equalizer,
+                checked = settings.quantizeTransitionsToBars,
+                onCheckedChange = onUpdateQuantizeTransitionsToBars,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_allow_mid_title),
+                subtitle = stringResource(R.string.settings_automix_allow_mid_desc),
+                icon = Icons.Rounded.FastForward,
+                checked = settings.allowAutoMidMix,
+                onCheckedChange = onUpdateAllowAutoMidMix,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSliderItem(
+                title = stringResource(R.string.settings_automix_min_play_title),
+                subtitle = stringResource(R.string.settings_automix_min_play_desc),
+                icon = Icons.Rounded.Timer,
+                value = settings.minAutoTransitionPlaySeconds.toFloat(),
+                valueRange = 15f..90f,
+                steps = 4,
+                valueLabel = stringResource(R.string.settings_automix_min_play_value, settings.minAutoTransitionPlaySeconds),
+                onValueChange = { onUpdateMinAutoTransitionPlaySeconds(it.toInt()) },
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSliderItem(
+                title = stringResource(R.string.settings_automix_intro_skip_title),
+                subtitle = stringResource(R.string.settings_automix_intro_skip_desc),
+                icon = Icons.Rounded.SkipNext,
+                value = settings.maxIntroSkipSeconds.toFloat(),
+                valueRange = 0f..24f,
+                steps = 3,
+                valueLabel = if (settings.maxIntroSkipSeconds == 0) {
+                    stringResource(R.string.settings_automix_intro_skip_off)
+                } else {
+                    stringResource(R.string.settings_automix_intro_skip_value, settings.maxIntroSkipSeconds)
+                },
+                onValueChange = { onUpdateMaxIntroSkipSeconds(it.toInt()) },
+                position = ConnectedPosition.Middle
+            )
+
+            AutomixSegmentedItem(
+                title = stringResource(R.string.settings_automix_manual_skip_title),
+                subtitle = stringResource(R.string.settings_automix_manual_skip_desc),
+                icon = Icons.Rounded.SkipNext,
+                options = listOf(
+                    ManualSkipStyle.FULL_TRANSITION to stringResource(R.string.settings_automix_skip_full),
+                    ManualSkipStyle.QUICK_FADE to stringResource(R.string.settings_automix_skip_quick),
+                    ManualSkipStyle.INSTANT to stringResource(R.string.settings_automix_skip_instant)
+                ),
+                selected = settings.manualSkipStyle,
+                onSelect = onUpdateManualSkipStyle,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_show_badges_title),
+                subtitle = stringResource(R.string.settings_automix_show_badges_desc),
+                icon = Icons.Rounded.Visibility,
+                checked = settings.showTransitionBadges,
+                onCheckedChange = onUpdateShowTransitionBadges,
+                position = ConnectedPosition.Bottom
+            )
+        }
+
+        // Smart Queue & Variety
+        ExpressiveSettingsGroup(title = stringResource(R.string.settings_automix_group_queue)) {
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_avoid_repeats_title),
+                subtitle = stringResource(R.string.settings_automix_avoid_repeats_desc),
+                icon = Icons.Rounded.Shuffle,
+                checked = settings.avoidRepeatArtists,
+                onCheckedChange = onUpdateAvoidRepeatArtists,
+                position = ConnectedPosition.Top
+            )
+
+            AutomixSegmentedItem(
+                title = stringResource(R.string.settings_automix_queue_balance_title),
+                subtitle = stringResource(R.string.settings_automix_queue_balance_desc),
+                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                options = listOf(
+                    QueueBalance.TRANSITIONS to stringResource(R.string.settings_automix_queue_transitions),
+                    QueueBalance.BALANCED to stringResource(R.string.settings_automix_queue_balanced),
+                    QueueBalance.VARIETY to stringResource(R.string.settings_automix_queue_variety)
+                ),
+                selected = settings.queueBalance,
+                onSelect = onUpdateQueueBalance,
+                position = ConnectedPosition.Bottom
+            )
+        }
+
+        // Audio Processing (DSP)
+        ExpressiveSettingsGroup(title = stringResource(R.string.settings_automix_group_dsp)) {
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_loudness_title),
+                subtitle = stringResource(R.string.settings_automix_loudness_desc),
+                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                checked = settings.transitionLoudnessMatching,
+                onCheckedChange = onUpdateTransitionLoudnessMatching,
+                position = ConnectedPosition.Top
+            )
+
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_vocal_ducking_title),
+                subtitle = stringResource(R.string.settings_automix_vocal_ducking_desc),
+                icon = Icons.Rounded.RecordVoiceOver,
+                checked = settings.vocalDuckingEnabled,
+                onCheckedChange = onUpdateVocalDuckingEnabled,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveSwitchItem(
+                title = stringResource(R.string.settings_automix_avoid_tool_repeats_title),
+                subtitle = stringResource(R.string.settings_automix_avoid_tool_repeats_desc),
+                icon = Icons.Rounded.GraphicEq,
+                checked = settings.avoidRepeatedTransitionTools,
+                onCheckedChange = onUpdateAvoidRepeatedTransitionTools,
+                position = ConnectedPosition.Bottom
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> ColumnScope.AutomixSegmentedItem(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    position: ConnectedPosition
+) {
+    Surface(
+        shape = connectedShapeFor(position),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ExpressiveTonalIconBadge(
+                    icon = icon,
+                    contentDescription = null,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                options.forEachIndexed { index, (value, label) ->
+                    SegmentedButton(
+                        selected = selected == value,
+                        onClick = { onSelect(value) },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                        icon = {}
+                    ) {
+                        Text(text = label, maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }

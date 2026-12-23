@@ -4,9 +4,15 @@ package com.sona.player.automix
 internal class TrackListeningGuard {
     companion object {
         const val MIN_PLAYED_MS = 45_000L
-        fun earliestPosition(positionMs: Long, durationMs: Long, playedMs: Long, speed: Float): Long {
+        fun earliestPosition(
+            positionMs: Long,
+            durationMs: Long,
+            playedMs: Long,
+            speed: Float,
+            minPlayedMs: Long = MIN_PLAYED_MS
+        ): Long {
             fun after(required: Long) = positionMs + ((required - playedMs).coerceAtLeast(0L) * speed).toLong()
-            return minOf(after(MIN_PLAYED_MS), maxOf(durationMs - 12_000L, after(5000L)))
+            return minOf(after(minPlayedMs), maxOf(durationMs - 12_000L, after(5000L)))
         }
     }
     var manualSeek: Boolean = false
@@ -51,8 +57,8 @@ internal class TrackListeningGuard {
         wasPlaying = false
     }
 
-    fun allowsAutomaticTransition(remainingMs: Long): Boolean = manualSeek || canTransition ||
-        (remainingMs in 0L..12_000L && playedMs >= 5000L)
+    fun allowsAutomaticTransition(remainingMs: Long, minPlayedMs: Long = MIN_PLAYED_MS): Boolean =
+        manualSeek || playedMs >= minPlayedMs || (remainingMs in 0L..12_000L && playedMs >= 5000L)
 
     val canTransition: Boolean get() = playedMs >= MIN_PLAYED_MS
 }

@@ -275,6 +275,7 @@ fun NowPlayingScreen(
     automixState: AutomixTransitionState = AutomixTransitionState(),
     smartQueueUpdatedAtMs: Long = 0L,
     showDiagnostics: Boolean = false,
+    showTransitionBadges: Boolean = true,
     coverLayout: PlayerCoverLayout = PlayerCoverLayout.FULLSCREEN,
     coverMotion: PlayerCoverMotion = PlayerCoverMotion.STATIC,
     backdropStyle: PlayerBackdropStyle = PlayerBackdropStyle.PROGRESSIVE_BLUR,
@@ -362,7 +363,8 @@ fun NowPlayingScreen(
     }
     val displayedMixOutMs = transitionPreview?.mixOutMs?.let { planned ->
         if (automixState.manualSeek) planned else maxOf(planned, com.sona.player.automix.TrackListeningGuard.earliestPosition(
-            currentPositionMs, durationMs, automixState.playedMs, automixState.activeTempoRatio))
+            currentPositionMs, durationMs, automixState.playedMs, automixState.activeTempoRatio,
+            automixState.preferences.minAutoTransitionPlayMs))
     }
     val targetZoneFraction = if (automixState.isEnabled) {
         displayedMixOutMs?.let { (it.toFloat() / activeTrackAnalysis!!.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f) }
@@ -624,7 +626,8 @@ fun NowPlayingScreen(
                     val guardedMixOutMs = if (automixState.manualSeek) plannedMixOutMs else maxOf(
                         plannedMixOutMs,
                         com.sona.player.automix.TrackListeningGuard.earliestPosition(
-                            currentPositionMs, durationMs, automixState.playedMs, automixState.activeTempoRatio
+                            currentPositionMs, durationMs, automixState.playedMs, automixState.activeTempoRatio,
+                            automixState.preferences.minAutoTransitionPlayMs
                         )
                     )
                     val nextChangeAtMs = if (canMixNext && guardedMixOutMs < durationMs - 2_500L) {
@@ -776,7 +779,8 @@ fun NowPlayingScreen(
                 onRemoveTrack = { idx -> onRemoveQueueItem(idx) },
                 onToggleAutomix = onAutomixClick,
                 onDismiss = { isQueueSheetOpen = false },
-                onSaveAsSmartPlaylist = onSaveQueueAsPlaylist
+                onSaveAsSmartPlaylist = onSaveQueueAsPlaylist,
+                showTransitionBadges = showTransitionBadges
             )
         }
 

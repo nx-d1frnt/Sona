@@ -41,19 +41,39 @@ internal object MusicalCueSelector {
         return choose(track, baseMs, lower, upper, overlapMs, outgoing = true, avoidVocalClash = avoidVocalClash)
     }
 
-    fun incoming(track: TrackAnalysis, baseMs: Long, overlapMs: Long, avoidVocalClash: Boolean = true): Long {
-        return choose(track, baseMs, (baseMs - 1500L).coerceAtLeast(0L),
-            minOf(baseMs + 5000L, 24_000L, track.durationMs - overlapMs - 1000L), overlapMs, outgoing = false, avoidVocalClash = avoidVocalClash)
+    fun incoming(
+        track: TrackAnalysis,
+        baseMs: Long,
+        overlapMs: Long,
+        avoidVocalClash: Boolean = true,
+        maxIntroSkipMs: Long = 24_000L
+    ): Long {
+        if (maxIntroSkipMs <= 0L) return 0L
+        val cappedBase = baseMs.coerceAtMost(maxIntroSkipMs)
+        return choose(track, cappedBase, (cappedBase - 1500L).coerceAtLeast(0L),
+            minOf(cappedBase + 5000L, maxIntroSkipMs, track.durationMs - overlapMs - 1000L), overlapMs, outgoing = false, avoidVocalClash = avoidVocalClash)
     }
 
     /** Shared entry bound: an outro decision must never turn into skipping half the next song. */
-    fun maxEntryCue(track: TrackAnalysis, overlap: Long): Long = minOf(24_000L,
+    fun maxEntryCue(
+        track: TrackAnalysis,
+        overlap: Long,
+        maxIntroSkipMs: Long = 24_000L,
+        minPlayedMs: Long = TrackListeningGuard.MIN_PLAYED_MS
+    ): Long = minOf(maxIntroSkipMs.coerceAtLeast(0L),
         (track.durationMs * 0.12).toLong(), track.durationMs - overlap - 1000L,
-        track.mixOutMs - TrackListeningGuard.MIN_PLAYED_MS).coerceAtLeast(0L)
+        track.mixOutMs - minPlayedMs).coerceAtLeast(0L)
 
     /** Score only intro entries; middle exit selection is independent of incoming entry. */
-    fun djIncoming(track: TrackAnalysis, base: Long, overlap: Long, outgoingVoice: Float): Long {
-        val upper = maxEntryCue(track, overlap)
+    fun djIncoming(
+        track: TrackAnalysis,
+        base: Long,
+        overlap: Long,
+        outgoingVoice: Float,
+        maxIntroSkipMs: Long = 24_000L,
+        minPlayedMs: Long = TrackListeningGuard.MIN_PLAYED_MS
+    ): Long {
+        val upper = maxEntryCue(track, overlap, maxIntroSkipMs, minPlayedMs)
         if (upper <= 0L) return 0L
         val target = base.coerceIn(0L, upper)
         val beats = track.beatSections.filter { it.confidence >= 0.45f }
@@ -93,10 +113,17 @@ internal object MusicalCueSelector {
         return tempoRatiosAt(from, to, outPosition, inPosition)
     }
 
-    fun tempoRatiosAt(from: TrackAnalysis, to: TrackAnalysis, outPosition: Long, inPosition: Long): Pair<Float, Float> {
+    fun tempoRatiosAt(
+        from: TrackAnalysis,
+        to: TrackAnalysis,
+        outPosition: Long,
+        inPosition: Long,
+        maxShiftFraction: Float = 0.06f
+    ): Pair<Float, Float> {
+        if (maxShiftFraction <= 0f) return 1f to 1f
         val outBeat = beatSection(from, outPosition) ?: return 1f to 1f
         val inBeat = beatSection(to, inPosition) ?: return 1f to 1f
-        val ratios = AutomixQueueSelector.computeTempoSyncRatios(outBeat.bpm, inBeat.bpm)
+        val ratios = AutomixQueueSelector.computeTempoSyncRatios(outBeat.bpm, inBeat.bpm, maxShiftFraction)
         val a = outBeat.bpm * ratios.first
         val b = inBeat.bpm * ratios.second
         val relativeDiff = minOf(abs(a - b), abs(a - b * 2), abs(a - b * 0.5f)) / a

@@ -6,6 +6,7 @@ import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -53,11 +54,26 @@ fun SettingsScreen(
     analysisState: LibraryAnalysisState,
     canAnalyze: Boolean,
     onClose: () -> Unit,
+    onUpdateDefaultAutomixMode: (com.sona.player.automix.AutomixMode) -> Unit = {},
     onUpdateTransitionDuration: (Int) -> Unit,
     onUpdateAutomixPlaylistSize: (Int) -> Unit = {},
     onUpdateHarmonicMixingStrict: (Boolean) -> Unit,
     onUpdateAvoidVocalClash: (Boolean) -> Unit,
     onUpdateEnergyMatching: (Boolean) -> Unit,
+    onUpdateTransitionStylePreset: (com.sona.player.automix.TransitionStylePreset) -> Unit = {},
+    onUpdateMaxTempoShiftPercent: (Int) -> Unit = {},
+    onUpdateQuantizeTransitionsToBars: (Boolean) -> Unit = {},
+    onUpdateAllowAutoMidMix: (Boolean) -> Unit = {},
+    onUpdateMinAutoTransitionPlaySeconds: (Int) -> Unit = {},
+    onUpdateMaxIntroSkipSeconds: (Int) -> Unit = {},
+    onUpdateAvoidRepeatArtists: (Boolean) -> Unit = {},
+    onUpdateQueueBalance: (com.sona.player.automix.QueueBalance) -> Unit = {},
+    onUpdateTimbreMatching: (Boolean) -> Unit = {},
+    onUpdateTransitionLoudnessMatching: (Boolean) -> Unit = {},
+    onUpdateVocalDuckingEnabled: (Boolean) -> Unit = {},
+    onUpdateAvoidRepeatedTransitionTools: (Boolean) -> Unit = {},
+    onUpdateManualSkipStyle: (com.sona.player.automix.ManualSkipStyle) -> Unit = {},
+    onUpdateShowTransitionBadges: (Boolean) -> Unit = {},
     onUpdateAutoAnalyzeOnChargingIdle: (Boolean) -> Unit,
     onToggleFolderBlacklist: (String, Boolean) -> Unit,
     onUpdateArtistSeparators: (List<String>) -> Unit,
@@ -143,13 +159,15 @@ fun SettingsScreen(
                     }
                 },
                 scrollBehavior = scrollBehavior,
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 colors = TopAppBarDefaults.largeTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -189,11 +207,26 @@ fun SettingsScreen(
                                 settings = settings,
                                 analysisState = analysisState,
                                 canAnalyze = canAnalyze,
+                                onUpdateDefaultAutomixMode = onUpdateDefaultAutomixMode,
                                 onUpdateTransitionDuration = onUpdateTransitionDuration,
                                 onUpdateAutomixPlaylistSize = onUpdateAutomixPlaylistSize,
                                 onUpdateHarmonicMixingStrict = onUpdateHarmonicMixingStrict,
                                 onUpdateAvoidVocalClash = onUpdateAvoidVocalClash,
                                 onUpdateEnergyMatching = onUpdateEnergyMatching,
+                                onUpdateTransitionStylePreset = onUpdateTransitionStylePreset,
+                                onUpdateMaxTempoShiftPercent = onUpdateMaxTempoShiftPercent,
+                                onUpdateQuantizeTransitionsToBars = onUpdateQuantizeTransitionsToBars,
+                                onUpdateAllowAutoMidMix = onUpdateAllowAutoMidMix,
+                                onUpdateMinAutoTransitionPlaySeconds = onUpdateMinAutoTransitionPlaySeconds,
+                                onUpdateMaxIntroSkipSeconds = onUpdateMaxIntroSkipSeconds,
+                                onUpdateAvoidRepeatArtists = onUpdateAvoidRepeatArtists,
+                                onUpdateQueueBalance = onUpdateQueueBalance,
+                                onUpdateTimbreMatching = onUpdateTimbreMatching,
+                                onUpdateTransitionLoudnessMatching = onUpdateTransitionLoudnessMatching,
+                                onUpdateVocalDuckingEnabled = onUpdateVocalDuckingEnabled,
+                                onUpdateAvoidRepeatedTransitionTools = onUpdateAvoidRepeatedTransitionTools,
+                                onUpdateManualSkipStyle = onUpdateManualSkipStyle,
+                                onUpdateShowTransitionBadges = onUpdateShowTransitionBadges,
                                 onUpdateAutoAnalyzeOnChargingIdle = onUpdateAutoAnalyzeOnChargingIdle,
                                 onStartAnalysis = onStartAnalysis,
                                 onCancelAnalysis = onCancelAnalysis,

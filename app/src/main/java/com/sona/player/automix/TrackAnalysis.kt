@@ -218,8 +218,11 @@ data class TrackAnalysis(
         outgoingEnergy: Float = 0.6f,
         outgoingAnalysis: TrackAnalysis? = null,
         overlapMs: Long? = null,
-        avoidVocalClash: Boolean = true
+        avoidVocalClash: Boolean = true,
+        maxIntroSkipMs: Long = 24_000L,
+        minPlayedMs: Long = TrackListeningGuard.MIN_PLAYED_MS
     ): Long {
+        if (maxIntroSkipMs <= 0L) return 0L
         val resolvedMode = outgoingAnalysis?.resolveEffectiveMode(mode, this) ?: mode
         val base = when {
             mode == AutomixMode.AUTO_DJ -> cueInMs
@@ -233,9 +236,14 @@ data class TrackAnalysis(
         if (mode == AutomixMode.AUTO_DJ && outgoingAnalysis != null) {
             val position = outgoingAnalysis.autoMidCue() ?: outgoingAnalysis.mixOutMs
             val voice = MusicalCueSelector.vocalRisk(outgoingAnalysis, position, position + 3000L)
-            return MusicalCueSelector.djIncoming(this, base, overlap, outgoingVoice = if (avoidVocalClash) voice ?: 0.65f else 0f)
+            return MusicalCueSelector.djIncoming(
+                this, base, overlap,
+                outgoingVoice = if (avoidVocalClash) voice ?: 0.65f else 0f,
+                maxIntroSkipMs = maxIntroSkipMs,
+                minPlayedMs = minPlayedMs
+            )
         }
-        return MusicalCueSelector.incoming(this, base, overlap, avoidVocalClash)
+        return MusicalCueSelector.incoming(this, base, overlap, avoidVocalClash, maxIntroSkipMs)
     }
 
     /**
