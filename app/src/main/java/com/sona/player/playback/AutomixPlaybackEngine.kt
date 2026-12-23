@@ -44,11 +44,13 @@ import com.sona.player.automix.TrackAnalysis
 import com.sona.player.data.model.Song
 import kotlin.math.roundToInt
 import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1809,7 +1811,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val nextIndex = state.currentIndex + 1
         val nextSong = playlist.getOrNull(nextIndex) ?: return
 
-        if (positionMs >= durationMs - fadeMs - 4000L) {
+        if (positionMs >= durationMs - fadeMs - 8000L) {
             prebufferInactiveDeck(nextIndex, isStandardCrossfade = true)
         }
         if (positionMs >= durationMs - fadeMs) {
@@ -1862,7 +1864,6 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             ?: automix.nextMatchedAnalysis?.takeIf { it.songId == nextSong.id }
         val plan = if (curAnalysis != null && nextAnalysis != null)
             foregroundTransitionPlan(curAnalysis, nextAnalysis, automix.mode) else null
-        if (curAnalysis != null && nextAnalysis != null && plan == null) return
         val customOverride = state.currentSong?.let { activeCustomTransitions[SavedTransition.key(it.id, nextSong.id)] }
         val resolvedMode = curAnalysis?.resolveEffectiveMode(automix.mode, nextAnalysis) ?: automix.mode
         val mixOutMs = plan?.mixOutMs ?: customOverride?.mixOutMs ?: curAnalysis?.effectiveMixOutMs(automix.mode, nextAnalysis)
@@ -1878,10 +1879,13 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
         if (durationMs < 20_000L) return // Skip Automix for very short audio clips
 
-        // 1. Pre-buffer the inactive deck 7 seconds before the Automix Zone starts
-        if (positionMs >= (mixOutMs - 7000L)) {
+        // 1. Pre-buffer the inactive deck 12 seconds before the Automix Zone starts
+        // even if the final foreground plan is still computing.
+        if (positionMs >= (mixOutMs - 12_000L)) {
             prebufferInactiveDeck(nextIndex)
         }
+
+        if (curAnalysis != null && nextAnalysis != null && plan == null) return
 
         // 2. Trigger the DJ Automix (High-Pass Blend -> Bass Swap -> Low-Pass Filter Sweep) when entering the Automix Zone
         if (positionMs >= mixOutMs - 900L && positionMs < durationMs - 2500L) {
@@ -1890,7 +1894,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
     }
 
     private var prebufferedSongId: Long? = null
-    private var prebufferedPlan: TransitionPlan? = null
+    private var prebufferedCueInMs: Long = -1L
 
     private fun prebufferInactiveDeck(nextIndex: Int, isStandardCrossfade: Boolean = false) {
         if (nextIndex !in playlist.indices) return
@@ -1906,7 +1910,6 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 ?: TransitionPlanner.plan(curAnalysis, nextAnalysis, mode, entryPositionMs = listeningGuard.entryPositionMs,
                     preferences = preferences, previousTool = lastCompletedTransitionTool, override = customOverride)
         else null
-        if (isPrebufferedForIndex == nextIndex && prebufferedSongId == nextSong.id && prebufferedPlan == plan) return
         val cueInMs = if (isStandardCrossfade) 0L else {
             plan?.cueInMs ?: customOverride?.cueInMs ?: nextAnalysis?.effectiveCueInMs(
                 mode, curEnergy, curAnalysis,
@@ -1915,28 +1918,135 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 minPlayedMs = preferences.minAutoTransitionPlayMs
             ) ?: 0L
         }
-
-        val items = buildMediaItems(playlist)
-        inactiveDeck.pause()
-        inactiveDeck.volume = 0f
         val preInTempo = if (isStandardCrossfade) {
             userPlaybackSpeed.coerceIn(0.5f, 2.0f)
         } else {
             ((customOverride?.curves?.evalInTempoRatio(0f) ?: plan?.incomingTempoRatio ?: customOverride?.incomingSpeedRatio ?: 1f) * userPlaybackSpeed).coerceIn(0.5f, 2.0f)
         }
         val prePreservePitch = customOverride?.preservePitch ?: userPreservePitch
-        inactiveDeck.playbackParameters = playbackParams(preInTempo, prePreservePitch)
+        val preNormGain = plan?.incomingGain ?: if (preferences.transitionLoudnessMatching) LoudnessNormalizer.gain(nextAnalysis) else 1f
+        val expectedPrePitch = if (prePreservePitch) 1f else preInTempo
+
+        // Reuse the prepared deck when the song and cue point haven't meaningfully changed;
+        // plan duration/mixOut updates should never throw away an already-decoded buffer.
+        if (isPrebufferedForIndex == nextIndex && prebufferedSongId == nextSong.id &&
+            kotlin.math.abs(prebufferedCueInMs - cueInMs) <= 80L &&
+            inactiveDeck.playbackState != Player.STATE_IDLE &&
+            inactiveDeck.playerError == null
+        ) {
+            if (kotlin.math.abs(inactiveDeck.playbackParameters.speed - preInTempo) > 0.001f ||
+                kotlin.math.abs(inactiveDeck.playbackParameters.pitch - expectedPrePitch) > 0.001f
+            ) {
+                inactiveDeck.playbackParameters = playbackParams(preInTempo, prePreservePitch)
+            }
+            getEqForDeck(inactiveDeck).setNormalizationGain(preNormGain, 0L)
+            return
+        }
+
+        inactiveDeck.pause()
+        inactiveDeck.volume = 0f
+        if (kotlin.math.abs(inactiveDeck.playbackParameters.speed - preInTempo) > 0.001f ||
+            kotlin.math.abs(inactiveDeck.playbackParameters.pitch - expectedPrePitch) > 0.001f
+        ) {
+            inactiveDeck.playbackParameters = playbackParams(preInTempo, prePreservePitch)
+        }
         getEqForDeck(inactiveDeck).resetEq()
         getEqForDeck(inactiveDeck).setCrossfadeGain(0f, immediate = true)
-        getEqForDeck(inactiveDeck).setNormalizationGain(
-            plan?.incomingGain ?: if (preferences.transitionLoudnessMatching) LoudnessNormalizer.gain(nextAnalysis) else 1f,
-            0L
-        )
-        inactiveDeck.setMediaItems(items, nextIndex, cueInMs)
-        inactiveDeck.prepare()
+        getEqForDeck(inactiveDeck).setNormalizationGain(preNormGain, 0L)
+
+        // Reuse the existing timeline when only the cue point shifted for the same track.
+        val canReuseTimeline = inactiveDeck.mediaItemCount == playlist.size &&
+            inactiveDeck.playbackState != Player.STATE_IDLE &&
+            inactiveDeck.playerError == null &&
+            inactiveDeck.getMediaItemAt(nextIndex).mediaId == nextSong.id.toString()
+        if (canReuseTimeline) {
+            inactiveDeck.seekTo(nextIndex, cueInMs)
+        } else {
+            inactiveDeck.setMediaItems(buildMediaItems(playlist), nextIndex, cueInMs)
+            inactiveDeck.prepare()
+        }
         isPrebufferedForIndex = nextIndex
         prebufferedSongId = nextSong.id
-        prebufferedPlan = plan
+        prebufferedCueInMs = cueInMs
+    }
+
+    private suspend fun awaitDeckReady(deck: ExoPlayer, timeoutMs: Long): Boolean {
+        if (deck.playbackState == Player.STATE_READY) return true
+        if (deck.playerError != null || deck.playbackState == Player.STATE_ENDED) return false
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) {
+                            deck.removeListener(this)
+                            if (cont.isActive) cont.resume(true)
+                        } else if (playbackState == Player.STATE_ENDED) {
+                            deck.removeListener(this)
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }
+
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        deck.removeListener(this)
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+                deck.addListener(listener)
+                cont.invokeOnCancellation { deck.removeListener(listener) }
+                // Re-check after registering to avoid missing a state transition.
+                when {
+                    deck.playbackState == Player.STATE_READY -> {
+                        deck.removeListener(listener)
+                        if (cont.isActive) cont.resume(true)
+                    }
+                    deck.playerError != null || deck.playbackState == Player.STATE_ENDED -> {
+                        deck.removeListener(listener)
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+            }
+        } == true
+    }
+
+    private suspend fun awaitDeckPlaying(deck: ExoPlayer, timeoutMs: Long): Boolean {
+        if (deck.isPlaying) return true
+        if (deck.playerError != null || deck.playbackState == Player.STATE_ENDED) return false
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        if (isPlaying) {
+                            deck.removeListener(this)
+                            if (cont.isActive) cont.resume(true)
+                        }
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_ENDED) {
+                            deck.removeListener(this)
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }
+
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        deck.removeListener(this)
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+                deck.addListener(listener)
+                cont.invokeOnCancellation { deck.removeListener(listener) }
+                when {
+                    deck.isPlaying -> {
+                        deck.removeListener(listener)
+                        if (cont.isActive) cont.resume(true)
+                    }
+                    deck.playerError != null || deck.playbackState == Player.STATE_ENDED -> {
+                        deck.removeListener(listener)
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+            }
+        } == true
     }
 
     private fun startCrossfadeTransition(
@@ -2073,15 +2183,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
             // Preparation/seek can still be pending, especially after a manual Next.
             // Keep the outgoing deck audible until the incoming decoder is ready.
-            val ready = withTimeoutOrNull(8_000L) {
-                while (incomingDeck.playbackState != Player.STATE_READY) {
-                    if (incomingDeck.playerError != null || incomingDeck.playbackState == Player.STATE_ENDED) {
-                        return@withTimeoutOrNull false
-                    }
-                    delay(25L)
-                }
-                true
-            } == true
+            val ready = awaitDeckReady(incomingDeck, 8_000L)
             if (!ready) {
                 lastManualSeekTimeMs = System.currentTimeMillis()
                 recoverFailedCrossfade()
@@ -2121,13 +2223,28 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             val incomingChannel = getChannelForDeck(incomingDeck)
             val remainingSourceMs = scheduledStart - outgoingDeck.currentPosition
             if (remainingSourceMs > 0L) {
-                val remainingWallMs = (remainingSourceMs / effectiveOutTempo.coerceAtLeast(0.5f)).toLong().coerceAtMost(2400L)
-                val targetFrame = audioMixer.currentFrame +
-                    (remainingWallMs * SingleAudioTrackMixer.SAMPLE_RATE / 1000L)
-                incomingChannel.armStartAtFrame(targetFrame)
+                // Hold the gate closed while the incoming deck decodes its first frames into
+                // the mixer ring buffer, then arm the exact beat frame once audio is ready.
+                incomingChannel.armStartAtFrame(Long.MAX_VALUE)
                 incomingDeck.play()
-                withTimeoutOrNull(remainingWallMs + 300L) {
-                    while (outgoingDeck.isPlaying && !incomingChannel.isGateOpen()) delay(10L)
+                val primeBudgetMs = (remainingSourceMs / effectiveOutTempo.coerceAtLeast(0.5f))
+                    .toLong().coerceIn(50L, 600L)
+                withTimeoutOrNull(primeBudgetMs) {
+                    while (outgoingDeck.isPlaying && incomingChannel.availableFrames() <= 0 &&
+                        incomingDeck.playerError == null && incomingDeck.playbackState != Player.STATE_ENDED
+                    ) delay(5L)
+                }
+                val postPrimeSourceMs = scheduledStart - outgoingDeck.currentPosition
+                if (postPrimeSourceMs > 0L && outgoingDeck.isPlaying) {
+                    val remainingWallMs = (postPrimeSourceMs / effectiveOutTempo.coerceAtLeast(0.5f)).toLong().coerceAtMost(2400L)
+                    val targetFrame = audioMixer.currentFrame +
+                        (remainingWallMs * SingleAudioTrackMixer.SAMPLE_RATE / 1000L)
+                    incomingChannel.armStartAtFrame(targetFrame)
+                    withTimeoutOrNull(remainingWallMs + 300L) {
+                        while (outgoingDeck.isPlaying && !incomingChannel.isGateOpen()) delay(5L)
+                    }
+                } else {
+                    incomingChannel.clearStartGate()
                 }
             } else {
                 incomingChannel.clearStartGate()
@@ -2150,15 +2267,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                 if (!isActive) return@launch
                 elapsedMs += android.os.SystemClock.elapsedRealtime() - lastTickMs
                 // Buffering must not advance the fade or silently promote an unready deck.
-                val playing = withTimeoutOrNull(8_000L) {
-                    while (!incomingDeck.isPlaying) {
-                            if (incomingDeck.playerError != null || incomingDeck.playbackState == Player.STATE_ENDED) {
-                            return@withTimeoutOrNull false
-                        }
-                        delay(25L)
-                    }
-                    true
-                } == true
+                val playing = awaitDeckPlaying(incomingDeck, 8_000L)
                 lastTickMs = android.os.SystemClock.elapsedRealtime()
                 if (!playing) {
                     lastManualSeekTimeMs = System.currentTimeMillis()

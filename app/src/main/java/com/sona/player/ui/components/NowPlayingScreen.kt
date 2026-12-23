@@ -46,8 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -1515,148 +1513,11 @@ private fun NowPlayingBottomControlsRow(
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        var showSpeedDialog by remember { mutableStateOf(false) }
-
-        // Speed pill
-        val isCustomSpeed = kotlin.math.abs(playbackSpeed - 1f) > 0.01f
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (isCustomSpeed) palette.primaryContainer.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable { showSpeedDialog = true }
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                val speedText = if (kotlin.math.abs(playbackSpeed - 1f) <= 0.01f) "1x" else "%.2gx".format(playbackSpeed)
-                Text(
-                    text = speedText,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isCustomSpeed) palette.onPrimaryContainer else Color.White.copy(alpha = 0.85f)
-                )
-            }
-        }
-
-        if (showSpeedDialog) {
-            AlertDialog(
-                onDismissRequest = { showSpeedDialog = false },
-                title = {
-                    Text(
-                        text = androidx.compose.ui.res.stringResource(com.sona.player.R.string.playback_speed_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "%.2fx".format(playbackSpeed),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f).forEach { preset ->
-                                FilterChip(
-                                    selected = kotlin.math.abs(playbackSpeed - preset) < 0.02f,
-                                    onClick = { onPlaybackSpeedChange(preset) },
-                                    label = { Text("${preset}x") }
-                                )
-                            }
-                        }
-                        Slider(
-                            value = playbackSpeed.coerceIn(0.5f, 2.0f),
-                            onValueChange = onPlaybackSpeedChange,
-                            valueRange = 0.5f..2.0f
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(com.sona.player.R.string.tempo_preserve_pitch),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            androidx.compose.material3.Switch(
-                                checked = preservePitch,
-                                onCheckedChange = onPreservePitchChange
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showSpeedDialog = false }) {
-                        Text(androidx.compose.ui.res.stringResource(com.sona.player.R.string.action_done))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        onPlaybackSpeedChange(1.0f)
-                        showSpeedDialog = false
-                    }) {
-                        Text(androidx.compose.ui.res.stringResource(com.sona.player.R.string.action_reset))
-                    }
-                }
-            )
-        }
-
-        Spacer(modifier = Modifier.width(6.dp))
-
-        // Sleep timer shortcut
-        val sleepActive = sleepTimerState.isActive
+        // Кнопка меню (More) справа — subtly highlighted when a session utility (sleep timer / custom speed) is active
+        val hasActiveUtility = sleepTimerState.isActive || kotlin.math.abs(playbackSpeed - 1f) > 0.01f
         Surface(
             shape = CircleShape,
-            color = if (sleepActive) palette.primaryContainer.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
-            modifier = Modifier.size(48.dp)
-        ) {
-            IconButton(
-                onClick = onSleepTimerClick,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bedtime,
-                    contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.sleep_timer_title),
-                    tint = if (sleepActive) palette.onPrimaryContainer else Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(6.dp))
-
-        // System equalizer shortcut
-        Surface(
-            shape = CircleShape,
-            color = Color.White.copy(alpha = 0.12f),
-            modifier = Modifier.size(48.dp)
-        ) {
-            IconButton(
-                onClick = onSystemEqualizerClick,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Equalizer,
-                    contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.system_eq_title),
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(6.dp))
-
-        // Кнопка меню (More) справа
-        Surface(
-            shape = CircleShape,
-            color = Color.White.copy(alpha = 0.12f),
+            color = if (hasActiveUtility) palette.primaryContainer.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
             modifier = Modifier.size(48.dp)
         ) {
             IconButton(
@@ -1666,7 +1527,7 @@ private fun NowPlayingBottomControlsRow(
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
                     contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.action_more),
-                    tint = Color.White.copy(alpha = 0.85f),
+                    tint = if (hasActiveUtility) palette.onPrimaryContainer else Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.size(20.dp)
                 )
             }

@@ -109,6 +109,35 @@ class SingleAudioTrackMixerTest {
     }
 
     @Test
+    fun holdingGateAtMaxValuePrimesBufferWithoutAdvancingClock() {
+        val mixer = newTestMixer()
+        val chA = mixer.createChannel("A")
+        val chB = mixer.createChannel("B")
+
+        val frames = 512
+        val bData = ShortArray(frames * 2) { 4000 }
+        chB.writeFrames(bData, 0, frames)
+        chA.setPlaying(true)
+        chB.setPlaying(true)
+        chB.armStartAtFrame(Long.MAX_VALUE)
+
+        val block1 = ShortArray(frames * 2)
+        mixer.mixBlock(block1, frames)
+        assertTrue("Held gate must stay silent", block1.all { it == 0.toShort() })
+        assertEquals("Held gate must keep buffered frames intact", frames, chB.availableFrames())
+        assertEquals("Held gate must not advance playedMediaUs", 0.0, chB.playedMediaUs, 0.0)
+        assertFalse("Held gate must report closed", chB.isGateOpen())
+
+        // Re-arm to exact frame right at block2 start.
+        chB.armStartAtFrame(mixer.currentFrame)
+        val block2 = ShortArray(frames * 2)
+        mixer.mixBlock(block2, frames)
+        assertTrue("Re-armed gate should emit primed audio immediately", abs(block2[0].toInt() - 4000) <= 2)
+        assertEquals(0, chB.availableFrames())
+        assertTrue("Gate should clear after opening", chB.isGateOpen())
+    }
+
+    @Test
     fun midStreamTempoChangesDoNotEndOrResetEq() {
         val mixer = newTestMixer()
         val ch = mixer.createChannel("A")

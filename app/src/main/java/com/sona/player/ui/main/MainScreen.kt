@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -66,6 +68,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -164,6 +167,8 @@ fun MainScreen(
     var sortMenuOpen by remember { mutableStateOf(false) }
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+    var trackOptionsFromNowPlaying by remember { mutableStateOf(false) }
     var playlistToExport by remember { mutableStateOf<com.sona.player.data.model.Playlist?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -883,7 +888,10 @@ fun MainScreen(
         TrackOptionsMenuSheet(
             song = song,
             isFavorite = favorites.contains(song.id),
-            onDismiss = { viewModel.closeTrackOptions() },
+            onDismiss = {
+                trackOptionsFromNowPlaying = false
+                viewModel.closeTrackOptions()
+            },
             onStartSmartMix = {
                 viewModel.startSmartMix(song)
                 scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.snackbar_smart_mix_started)) }
@@ -910,7 +918,14 @@ fun MainScreen(
                 if (viewModel.openArtistByName(song.artist)) {
                     isNowPlayingExpanded = false
                 }
-            }
+            },
+            playbackSpeed = playerState.playbackSpeed,
+            sleepTimerState = playerState.sleepTimer,
+            onOpenPlaybackSpeed = if (trackOptionsFromNowPlaying) ({ showSpeedDialog = true }) else null,
+            onOpenSleepTimer = if (trackOptionsFromNowPlaying) ({ showSleepTimerSheet = true }) else null,
+            onOpenSystemEqualizer = if (trackOptionsFromNowPlaying) ({
+                com.sona.player.playback.launchSystemEqualizer(context, viewModel.audioSessionId)
+            }) else null
         )
     }
 
@@ -1005,7 +1020,12 @@ fun MainScreen(
             progressStyle = settings.playerProgressStyle,
             isFavorite = currentSong != null && favorites.contains(currentSong.id),
             onToggleFavorite = { currentSong?.let { viewModel.toggleFavorite(it.id) } },
-            onMoreClick = { currentSong?.let { viewModel.openTrackOptions(it) } },
+            onMoreClick = {
+                currentSong?.let {
+                    trackOptionsFromNowPlaying = true
+                    viewModel.openTrackOptions(it)
+                }
+            },
             onShareClick = { currentSong?.let { shareSong(it) } },
             onPlayPauseClick = { viewModel.togglePlayPause() },
             onNextClick = { viewModel.skipToNext() },
@@ -1059,6 +1079,76 @@ fun MainScreen(
             onToggleStopAfterTrack = { viewModel.setSleepTimerStopAfterTrack(it) },
             onCancel = { viewModel.cancelSleepTimer() },
             onDismiss = { showSleepTimerSheet = false }
+        )
+    }
+
+    if (showSpeedDialog) {
+        val speed = playerState.playbackSpeed
+        AlertDialog(
+            onDismissRequest = { showSpeedDialog = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.playback_speed_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "%.2fx".format(speed),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f).forEach { preset ->
+                            androidx.compose.material3.FilterChip(
+                                selected = kotlin.math.abs(speed - preset) < 0.02f,
+                                onClick = { viewModel.setPlaybackSpeed(preset) },
+                                label = { Text("${preset}x") }
+                            )
+                        }
+                    }
+                    androidx.compose.material3.Slider(
+                        value = speed.coerceIn(0.5f, 2.0f),
+                        onValueChange = { viewModel.setPlaybackSpeed(it) },
+                        valueRange = 0.5f..2.0f
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tempo_preserve_pitch),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        androidx.compose.material3.Switch(
+                            checked = playerState.preservePitch,
+                            onCheckedChange = { viewModel.setPreservePitch(it) }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSpeedDialog = false }) {
+                    Text(stringResource(R.string.action_done))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    viewModel.setPlaybackSpeed(1.0f)
+                    showSpeedDialog = false
+                }) {
+                    Text(stringResource(R.string.action_reset))
+                }
+            }
         )
     }
 }

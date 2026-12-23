@@ -16,7 +16,9 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -45,9 +48,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import coil.compose.AsyncImage
 import com.sona.player.R
 import com.sona.player.data.model.Song
+import com.sona.player.playback.SleepTimerState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,6 +71,11 @@ fun TrackOptionsMenuSheet(
     onDelete: () -> Unit,
     onGoToAlbum: (() -> Unit)? = null,
     onGoToArtist: (() -> Unit)? = null,
+    playbackSpeed: Float = 1.0f,
+    sleepTimerState: SleepTimerState = SleepTimerState(),
+    onOpenPlaybackSpeed: (() -> Unit)? = null,
+    onOpenSleepTimer: (() -> Unit)? = null,
+    onOpenSystemEqualizer: (() -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 ) {
     ModalBottomSheet(
@@ -76,6 +87,7 @@ fun TrackOptionsMenuSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
         ) {
@@ -224,6 +236,60 @@ fun TrackOptionsMenuSheet(
                     onShare()
                 }
             )
+
+            if (onOpenPlaybackSpeed != null || onOpenSleepTimer != null || onOpenSystemEqualizer != null) {
+                HorizontalDivider(
+                    color = DividerDefaults.color.copy(alpha = 0.4f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                if (onOpenPlaybackSpeed != null) {
+                    val speedLabel = if (kotlin.math.abs(playbackSpeed - 1f) <= 0.01f) "1.0x" else "%.2gx".format(playbackSpeed)
+                    MenuActionItem(
+                        icon = Icons.Rounded.Speed,
+                        iconTint = if (kotlin.math.abs(playbackSpeed - 1f) > 0.01f) MaterialTheme.colorScheme.primary else null,
+                        title = stringResource(R.string.playback_speed_title),
+                        subtitle = speedLabel,
+                        onClick = {
+                            onDismiss()
+                            onOpenPlaybackSpeed()
+                        }
+                    )
+                }
+
+                if (onOpenSleepTimer != null) {
+                    val sleepSubtitle = when {
+                        sleepTimerState.remainingMs != null && sleepTimerState.remainingMs > 0L ->
+                            stringResource(R.string.sleep_timer_remaining, SleepTimerState.formatRemaining(sleepTimerState.remainingMs))
+                        sleepTimerState.stopAfterCurrentTrack ->
+                            stringResource(R.string.sleep_timer_end_of_track_active)
+                        else ->
+                            stringResource(R.string.sleep_timer_off)
+                    }
+                    MenuActionItem(
+                        icon = Icons.Rounded.Bedtime,
+                        iconTint = if (sleepTimerState.isActive) MaterialTheme.colorScheme.primary else null,
+                        title = stringResource(R.string.sleep_timer_title),
+                        subtitle = sleepSubtitle,
+                        onClick = {
+                            onDismiss()
+                            onOpenSleepTimer()
+                        }
+                    )
+                }
+
+                if (onOpenSystemEqualizer != null) {
+                    MenuActionItem(
+                        icon = Icons.Rounded.Equalizer,
+                        title = stringResource(R.string.system_eq_title),
+                        subtitle = stringResource(R.string.system_eq_desc),
+                        onClick = {
+                            onDismiss()
+                            onOpenSystemEqualizer()
+                        }
+                    )
+                }
+            }
 
             HorizontalDivider(
                 color = DividerDefaults.color.copy(alpha = 0.4f),
