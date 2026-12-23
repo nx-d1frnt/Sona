@@ -76,6 +76,7 @@ fun SettingsScreen(
     onUpdateShowTransitionBadges: (Boolean) -> Unit = {},
     onUpdateAutoAnalyzeOnChargingIdle: (Boolean) -> Unit,
     onToggleFolderBlacklist: (String, Boolean) -> Unit,
+    onUpdateMinTrackDurationSeconds: (Int) -> Unit = {},
     onUpdateArtistSeparators: (List<String>) -> Unit,
     onUpdateGaplessPlayback: (Boolean) -> Unit,
     onUpdateAudioFocusDucking: (Boolean) -> Unit,
@@ -91,6 +92,9 @@ fun SettingsScreen(
     onUpdateVirtualizerPercent: (Int) -> Unit = {},
     onUpdateChannelBalance: (Float) -> Unit = {},
     onUpdateForceMono: (Boolean) -> Unit = {},
+    sleepTimerState: com.sona.player.playback.SleepTimerState = com.sona.player.playback.SleepTimerState(),
+    onOpenSleepTimer: () -> Unit = {},
+    onOpenSystemEqualizer: () -> Unit = {},
     onUpdateThemeMode: (ThemeMode) -> Unit,
     onUpdateUseDynamicMonet: (Boolean) -> Unit,
     onUpdateUseArtworkPalette: (Boolean) -> Unit,
@@ -239,6 +243,7 @@ fun SettingsScreen(
                                 settings = settings,
                                 allSongs = allSongs,
                                 onToggleFolderBlacklist = onToggleFolderBlacklist,
+                                onUpdateMinTrackDurationSeconds = onUpdateMinTrackDurationSeconds,
                                 onUpdateArtistSeparators = onUpdateArtistSeparators,
                                 onUpdateFetchOnlineLyrics = onUpdateFetchOnlineLyrics,
                                 onUpdateLyricsWifiOnly = onUpdateLyricsWifiOnly
@@ -260,7 +265,10 @@ fun SettingsScreen(
                                 onUpdateBassBoostPercent = onUpdateBassBoostPercent,
                                 onUpdateVirtualizerPercent = onUpdateVirtualizerPercent,
                                 onUpdateChannelBalance = onUpdateChannelBalance,
-                                onUpdateForceMono = onUpdateForceMono
+                                onUpdateForceMono = onUpdateForceMono,
+                                sleepTimerState = sleepTimerState,
+                                onOpenSleepTimer = onOpenSleepTimer,
+                                onOpenSystemEqualizer = onOpenSystemEqualizer
                             )
                         }
                         SettingsDestination.APPEARANCE -> {

@@ -1,6 +1,7 @@
 package com.sona.player.ui.main
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sona.player.analysis.LibraryAnalysisState
@@ -21,6 +22,7 @@ import com.sona.player.data.model.Playlist
 import com.sona.player.data.model.Song
 import com.sona.player.data.model.SortOrder
 import com.sona.player.data.model.TrackAudioDetails
+import com.sona.player.data.playlist.M3uPlaylistCodec
 import com.sona.player.data.repository.AudioRepository
 import com.sona.player.data.repository.PlayerBackdropStyle
 import com.sona.player.data.repository.PlayerCoverLayout
@@ -124,19 +126,16 @@ class MainViewModel(
     private val _rawSongs = MutableStateFlow<List<Song>>(emptyList())
     val rawSongs: StateFlow<List<Song>> = _rawSongs.asStateFlow()
 
-    // Songs filtered by blacklisted folders
+    // Songs filtered by blacklisted folders and minimum track duration
     val activeSongs: StateFlow<List<Song>> = combine(_rawSongs, settings) { songs, userSettings ->
         val blacklisted = userSettings.blacklistedFolders
-        if (blacklisted.isEmpty()) {
-            songs
-        } else {
-            songs.filter { song ->
-                val path = song.filePath
-                if (path.isBlank()) true
-                else {
-                    blacklisted.none { folder -> path == folder || path.startsWith("$folder/") }
-                }
-            }
+        val minDurationMs = userSettings.minTrackDurationSeconds * 1000L
+        songs.filter { song ->
+            val meetsDuration = minDurationMs <= 0L || song.durationMs >= minDurationMs
+            val path = song.filePath
+            val notBlacklisted = blacklisted.isEmpty() || path.isBlank() ||
+                blacklisted.none { folder -> path == folder || path.startsWith("$folder/") }
+            meetsDuration && notBlacklisted
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -201,6 +200,7 @@ class MainViewModel(
     val favorites: StateFlow<Set<Long>> = userLibraryRepository.favorites
     val playlists: StateFlow<List<Playlist>> = userLibraryRepository.playlists
     val playStats: StateFlow<Map<Long, Int>> = userLibraryRepository.playStats
+    val recentlyPlayedIds: StateFlow<List<Long>> = userLibraryRepository.recentlyPlayedIds
 
     private val _isLoading = MutableStateFlow(true)
     private val _hasPermission = MutableStateFlow(false)
@@ -290,6 +290,17 @@ class MainViewModel(
         songs.filter { (stats[it.id] ?: 0) > 0 }
             .sortedByDescending { stats[it.id] ?: 0 }
             .take(100)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recentlyPlayedSongs: StateFlow<List<Song>> = combine(activeSongs, recentlyPlayedIds) { songs, orderedIds ->
+        if (orderedIds.isEmpty()) return@combine emptyList()
+        val byId = songs.associateBy { it.id }
+        orderedIds.mapNotNull { byId[it] }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val neverPlayedSongs: StateFlow<List<Song>> = combine(activeSongs, playStats) { songs, stats ->
+        songs.filter { (stats[it.id] ?: 0) == 0 }
+            .sortedBy { it.title.lowercase() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _automixVibeSets = MutableStateFlow<Map<AutomixVibe, List<Song>>>(emptyMap())
@@ -475,6 +486,7 @@ class MainViewModel(
     fun updateAutoAnalyzeOnChargingIdle(enabled: Boolean) = settingsRepository.updateAutoAnalyzeOnChargingIdle(enabled)
     fun updateDismissedAnalysisBanner(dismissed: Boolean) = settingsRepository.updateDismissedAnalysisBanner(dismissed)
     fun toggleFolderBlacklist(folderPath: String, blacklisted: Boolean) = settingsRepository.setFolderBlacklisted(folderPath, blacklisted)
+    fun updateMinTrackDurationSeconds(seconds: Int) = settingsRepository.updateMinTrackDurationSeconds(seconds)
     fun updateArtistSeparators(separators: List<String>) = settingsRepository.updateArtistSeparators(separators)
     fun updateGaplessPlayback(enabled: Boolean) = settingsRepository.updateGaplessPlayback(enabled)
     fun updateAudioFocusDucking(enabled: Boolean) = settingsRepository.updateAudioFocusDucking(enabled)
@@ -676,6 +688,63 @@ class MainViewModel(
     fun openMostPlayedView() {
         _playlistViewTarget.value = PlaylistViewTarget.MostPlayed(mostPlayedSongs.value)
     }
+
+    fun openRecentlyPlayedView() {
+        _playlistViewTarget.value = PlaylistViewTarget.RecentlyPlayed(recentlyPlayedSongs.value)
+    }
+
+    fun openNeverPlayedView() {
+        _playlistViewTarget.value = PlaylistViewTarget.NeverPlayed(neverPlayedSongs.value)
+    }
+
+    fun importM3uPlaylist(context: Context, uri: Uri, defaultName: String, onResult: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val importedCount = withContext(Dispatchers.IO) {
+                val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: return@withContext -1
+                val entries = M3uPlaylistCodec.parseEntries(content)
+                val matched = M3uPlaylistCodec.matchSongs(entries, _rawSongs.value)
+                if (matched.isEmpty()) return@withContext 0
+                val displayName = resolveDisplayName(context, uri)
+                    ?.substringBeforeLast('.')
+                    ?.takeIf { it.isNotBlank() }
+                    ?: defaultName
+                val playlistId = userLibraryRepository.createPlaylist(displayName)
+                if (playlistId > 0) {
+                    userLibraryRepository.updatePlaylistTracks(playlistId, matched.map { it.id })
+                }
+                matched.size
+            }
+            onResult(importedCount)
+        }
+    }
+
+    fun exportPlaylistToM3u(context: Context, playlist: Playlist, uri: Uri, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val success = withContext(Dispatchers.IO) {
+                try {
+                    val trackIds = userLibraryRepository.getPlaylistTrackIds(playlist.id)
+                    val byId = _rawSongs.value.associateBy { it.id }
+                    val songs = trackIds.mapNotNull { byId[it] }
+                    val text = M3uPlaylistCodec.export(songs)
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                        it.write(text)
+                    } ?: return@withContext false
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            onResult(success)
+        }
+    }
+
+    private fun resolveDisplayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+    }.getOrNull()
 
     fun openAutomixSet(vibe: AutomixVibe) {
         val cached = _automixVibeSets.value[vibe]
@@ -1125,6 +1194,10 @@ class MainViewModel(
     fun togglePlayPause() = playerManager.togglePlayPause()
     fun setPlaybackSpeed(speed: Float) = playerManager.setPlaybackSpeed(speed)
     fun setPreservePitch(preserve: Boolean) = playerManager.setPreservePitch(preserve)
+    val audioSessionId: Int get() = playerManager.audioSessionId
+    fun startSleepTimer(durationMinutes: Int) = playerManager.startSleepTimer(durationMinutes)
+    fun setSleepTimerStopAfterTrack(enabled: Boolean) = playerManager.setSleepTimerStopAfterTrack(enabled)
+    fun cancelSleepTimer() = playerManager.cancelSleepTimer()
     fun previewTransition(
         fromSong: Song,
         toSong: Song,

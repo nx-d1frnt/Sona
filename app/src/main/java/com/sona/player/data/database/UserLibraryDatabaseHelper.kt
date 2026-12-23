@@ -567,6 +567,24 @@ class UserLibraryDatabaseHelper(context: Context) : SQLiteOpenHelper(
         return result
     }
 
+    /** Returns song IDs ordered most-recently-played first (with play_count > 0). */
+    fun getRecentlyPlayedOrderedSongIds(limit: Int = 100): List<Long> {
+        val result = mutableListOf<Long>()
+        readableDatabase.query(
+            TABLE_PLAY_STATS,
+            arrayOf(COL_STAT_SONG_ID),
+            "$COL_STAT_PLAY_COUNT > 0",
+            null,
+            null,
+            null,
+            "$COL_STAT_LAST_PLAYED_AT DESC",
+            limit.coerceIn(1, 500).toString()
+        ).use { cursor ->
+            while (cursor.moveToNext()) result += cursor.getLong(0)
+        }
+        return result
+    }
+
     fun getPlayStats(): Map<Long, Int> {
         val result = mutableMapOf<Long, Int>()
         val db = readableDatabase

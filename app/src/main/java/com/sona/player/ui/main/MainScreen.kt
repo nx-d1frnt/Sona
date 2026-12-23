@@ -141,6 +141,8 @@ fun MainScreen(
     val favoriteSongs by viewModel.favoriteSongs.collectAsState()
     val recentlyAddedSongs by viewModel.recentlyAddedSongs.collectAsState()
     val mostPlayedSongs by viewModel.mostPlayedSongs.collectAsState()
+    val recentlyPlayedSongs by viewModel.recentlyPlayedSongs.collectAsState()
+    val neverPlayedSongs by viewModel.neverPlayedSongs.collectAsState()
     val automixSets by viewModel.automixVibeSets.collectAsState()
     val generatingAutomixVibes by viewModel.generatingAutomixVibes.collectAsState()
     val albums by viewModel.albums.collectAsState()
@@ -161,9 +163,48 @@ fun MainScreen(
     var forceAnalysis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var playlistToExport by remember { mutableStateOf<com.sona.player.data.model.Playlist?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val expressiveAnimations = LocalExpressiveAnimations.current
+
+    val importM3uLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val fallbackName = context.getString(R.string.playlist_imported_default_name)
+            viewModel.importM3uPlaylist(context, uri, fallbackName) { count ->
+                scope.launch {
+                    val msg = when {
+                        count > 0 -> context.getString(R.string.playlist_import_m3u_success, count)
+                        count == 0 -> context.getString(R.string.playlist_import_m3u_empty)
+                        else -> context.getString(R.string.playlist_import_m3u_error)
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
+        }
+    }
+
+    val exportM3uLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        val target = playlistToExport
+        playlistToExport = null
+        if (uri != null && target != null) {
+            viewModel.exportPlaylistToM3u(context, target, uri) { success ->
+                scope.launch {
+                    val msg = if (success) {
+                        context.getString(R.string.playlist_export_m3u_success, target.name)
+                    } else {
+                        context.getString(R.string.playlist_export_m3u_error)
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
+        }
+    }
 
     val notificationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -389,6 +430,7 @@ fun MainScreen(
                     onUpdateShowTransitionBadges = { viewModel.updateShowTransitionBadges(it) },
                     onUpdateAutoAnalyzeOnChargingIdle = { viewModel.updateAutoAnalyzeOnChargingIdle(it) },
                     onToggleFolderBlacklist = { path, blacklisted -> viewModel.toggleFolderBlacklist(path, blacklisted) },
+                    onUpdateMinTrackDurationSeconds = { viewModel.updateMinTrackDurationSeconds(it) },
                     onUpdateArtistSeparators = { viewModel.updateArtistSeparators(it) },
                     onUpdateGaplessPlayback = { viewModel.updateGaplessPlayback(it) },
                     onUpdateAudioFocusDucking = { viewModel.updateAudioFocusDucking(it) },
@@ -404,6 +446,11 @@ fun MainScreen(
                     onUpdateVirtualizerPercent = { viewModel.updateVirtualizerPercent(it) },
                     onUpdateChannelBalance = { viewModel.updateChannelBalance(it) },
                     onUpdateForceMono = { viewModel.updateForceMono(it) },
+                    sleepTimerState = playerState.sleepTimer,
+                    onOpenSleepTimer = { showSleepTimerSheet = true },
+                    onOpenSystemEqualizer = {
+                        com.sona.player.playback.launchSystemEqualizer(context, viewModel.audioSessionId)
+                    },
                     onUpdateThemeMode = { viewModel.updateThemeMode(it) },
                     onUpdateUseDynamicMonet = { viewModel.updateUseDynamicMonet(it) },
                     onUpdateUseArtworkPalette = { viewModel.updateUseArtworkPalette(it) },
@@ -731,6 +778,8 @@ fun MainScreen(
                         favoriteSongs = favoriteSongs,
                         recentlyAddedSongs = recentlyAddedSongs,
                         mostPlayedSongs = mostPlayedSongs,
+                        recentlyPlayedSongs = recentlyPlayedSongs,
+                        neverPlayedSongs = neverPlayedSongs,
                         automixSets = automixSets,
                         generatingAutomixVibes = generatingAutomixVibes,
                         currentPlayingSongId = playerState.currentSong?.id,
@@ -738,6 +787,8 @@ fun MainScreen(
                         onOpenFavorites = { viewModel.openFavoritesView() },
                         onOpenRecentlyAdded = { viewModel.openRecentlyAddedView() },
                         onOpenMostPlayed = { viewModel.openMostPlayedView() },
+                        onOpenRecentlyPlayed = { viewModel.openRecentlyPlayedView() },
+                        onOpenNeverPlayed = { viewModel.openNeverPlayedView() },
                         onOpenAutomixSet = { viewModel.openAutomixSet(it) },
                         onPlayAutomixSet = { vibe, songs -> viewModel.playAutomixSet(vibe, songs) },
                         onRefreshAutomixSet = { viewModel.refreshAutomixSet(it) },
@@ -755,6 +806,14 @@ fun MainScreen(
                         onOpenCustomPlaylist = { viewModel.openCustomPlaylist(it) },
                         onBackToRoot = { viewModel.closePlaylistSubView() },
                         onCreatePlaylistClick = { viewModel.openCreatePlaylist() },
+                        onImportM3uClick = {
+                            importM3uLauncher.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "*/*"))
+                        },
+                        onExportPlaylistM3u = { playlist ->
+                            playlistToExport = playlist
+                            val safeName = playlist.name.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").trim().ifBlank { "playlist" }
+                            exportM3uLauncher.launch("$safeName.m3u8")
+                        },
                         onDeletePlaylist = { viewModel.deletePlaylist(it) },
                         onPlaySong = { song, list -> viewModel.playSongFromList(song, list) },
                         onPlayAll = { list -> viewModel.playAll(list, shuffle = false) },
@@ -929,6 +988,11 @@ fun MainScreen(
             onPlaybackSpeedChange = { viewModel.setPlaybackSpeed(it) },
             preservePitch = playerState.preservePitch,
             onPreservePitchChange = { viewModel.setPreservePitch(it) },
+            sleepTimerState = playerState.sleepTimer,
+            onSleepTimerClick = { showSleepTimerSheet = true },
+            onSystemEqualizerClick = {
+                com.sona.player.playback.launchSystemEqualizer(context, viewModel.audioSessionId)
+            },
             queue = playerState.currentQueue,
             currentIndex = playerState.currentIndex,
             automixState = playerState.automix,
@@ -985,6 +1049,16 @@ fun MainScreen(
                     }
                 }
             }
+        )
+    }
+
+    if (showSleepTimerSheet) {
+        com.sona.player.ui.components.SleepTimerSheet(
+            state = playerState.sleepTimer,
+            onStartMinutes = { viewModel.startSleepTimer(it) },
+            onToggleStopAfterTrack = { viewModel.setSleepTimerStopAfterTrack(it) },
+            onCancel = { viewModel.cancelSleepTimer() },
+            onDismiss = { showSleepTimerSheet = false }
         )
     }
 }

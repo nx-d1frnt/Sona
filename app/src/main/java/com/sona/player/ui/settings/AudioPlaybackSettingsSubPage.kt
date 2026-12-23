@@ -14,11 +14,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.Balance
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LinearScale
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.SurroundSound
@@ -39,6 +41,7 @@ import com.sona.player.R
 import com.sona.player.data.repository.UserSettings
 import com.sona.player.playback.EqPreset
 import com.sona.player.playback.ReplayGainMode
+import com.sona.player.playback.SleepTimerState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -58,7 +61,10 @@ fun AudioPlaybackSettingsSubPage(
     onUpdateBassBoostPercent: (Int) -> Unit = {},
     onUpdateVirtualizerPercent: (Int) -> Unit = {},
     onUpdateChannelBalance: (Float) -> Unit = {},
-    onUpdateForceMono: (Boolean) -> Unit = {}
+    onUpdateForceMono: (Boolean) -> Unit = {},
+    sleepTimerState: SleepTimerState = SleepTimerState(),
+    onOpenSleepTimer: () -> Unit = {},
+    onOpenSystemEqualizer: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -117,6 +123,22 @@ fun AudioPlaybackSettingsSubPage(
                 icon = Icons.Rounded.Headphones,
                 checked = settings.pauseOnHeadsetDisconnect,
                 onCheckedChange = onUpdatePauseOnHeadsetDisconnect,
+                position = ConnectedPosition.Middle
+            )
+
+            val sleepSubtitle = when {
+                sleepTimerState.remainingMs != null && sleepTimerState.remainingMs > 0L ->
+                    stringResource(R.string.sleep_timer_remaining, SleepTimerState.formatRemaining(sleepTimerState.remainingMs))
+                sleepTimerState.stopAfterCurrentTrack ->
+                    stringResource(R.string.sleep_timer_end_of_track_active)
+                else ->
+                    stringResource(R.string.sleep_timer_off)
+            }
+            ExpressiveActionItem(
+                title = stringResource(R.string.sleep_timer_title),
+                subtitle = sleepSubtitle,
+                icon = Icons.Rounded.Bedtime,
+                onClick = onOpenSleepTimer,
                 position = ConnectedPosition.Bottom
             )
         }
@@ -328,6 +350,14 @@ fun AudioPlaybackSettingsSubPage(
                 icon = Icons.Rounded.Speaker,
                 checked = settings.forceMono,
                 onCheckedChange = onUpdateForceMono,
+                position = ConnectedPosition.Middle
+            )
+
+            ExpressiveActionItem(
+                title = stringResource(R.string.system_eq_title),
+                subtitle = stringResource(R.string.system_eq_desc),
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                onClick = onOpenSystemEqualizer,
                 position = ConnectedPosition.Bottom
             )
         }

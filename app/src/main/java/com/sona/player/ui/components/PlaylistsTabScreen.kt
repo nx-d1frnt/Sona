@@ -32,10 +32,14 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Nightlife
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -85,6 +89,8 @@ sealed interface PlaylistViewTarget {
     data class Favorites(val songs: List<Song>) : PlaylistViewTarget
     data class RecentlyAdded(val songs: List<Song>) : PlaylistViewTarget
     data class MostPlayed(val songs: List<Song>) : PlaylistViewTarget
+    data class RecentlyPlayed(val songs: List<Song>) : PlaylistViewTarget
+    data class NeverPlayed(val songs: List<Song>) : PlaylistViewTarget
     data class AutomixSet(val vibe: AutomixVibe, val songs: List<Song>, val isLoading: Boolean = false) : PlaylistViewTarget
     data class Custom(
         val playlist: Playlist,
@@ -100,6 +106,8 @@ fun PlaylistsTabScreen(
     favoriteSongs: List<Song>,
     recentlyAddedSongs: List<Song>,
     mostPlayedSongs: List<Song>,
+    recentlyPlayedSongs: List<Song> = emptyList(),
+    neverPlayedSongs: List<Song> = emptyList(),
     automixSets: Map<AutomixVibe, List<Song>> = emptyMap(),
     generatingAutomixVibes: Set<AutomixVibe> = emptySet(),
     currentPlayingSongId: Long?,
@@ -107,6 +115,8 @@ fun PlaylistsTabScreen(
     onOpenFavorites: () -> Unit,
     onOpenRecentlyAdded: () -> Unit,
     onOpenMostPlayed: () -> Unit,
+    onOpenRecentlyPlayed: () -> Unit = {},
+    onOpenNeverPlayed: () -> Unit = {},
     onOpenAutomixSet: (AutomixVibe) -> Unit = {},
     onPlayAutomixSet: (AutomixVibe, List<Song>) -> Unit = { _, _ -> },
     onSaveAutomixSetAsPlaylist: (AutomixVibe, List<Song>) -> Unit = { _, _ -> },
@@ -114,6 +124,8 @@ fun PlaylistsTabScreen(
     onOpenCustomPlaylist: (Playlist) -> Unit,
     onBackToRoot: () -> Unit,
     onCreatePlaylistClick: () -> Unit,
+    onImportM3uClick: () -> Unit = {},
+    onExportPlaylistM3u: (Playlist) -> Unit = {},
     onDeletePlaylist: (Playlist) -> Unit,
     onPlaySong: (Song, List<Song>) -> Unit,
     onPlayAll: (List<Song>) -> Unit,
@@ -153,11 +165,15 @@ fun PlaylistsTabScreen(
                 favoritesCount = favoriteSongs.size,
                 recentlyAddedCount = recentlyAddedSongs.size,
                 mostPlayedCount = mostPlayedSongs.size,
+                recentlyPlayedCount = recentlyPlayedSongs.size,
+                neverPlayedCount = neverPlayedSongs.size,
                 automixSets = automixSets,
                 generatingAutomixVibes = generatingAutomixVibes,
                 onOpenFavorites = onOpenFavorites,
                 onOpenRecentlyAdded = onOpenRecentlyAdded,
                 onOpenMostPlayed = onOpenMostPlayed,
+                onOpenRecentlyPlayed = onOpenRecentlyPlayed,
+                onOpenNeverPlayed = onOpenNeverPlayed,
                 onOpenAutomixSet = onOpenAutomixSet,
                 onPlayAutomixSet = { vibe ->
                     val songs = automixSets[vibe] ?: emptyList()
@@ -165,6 +181,8 @@ fun PlaylistsTabScreen(
                 },
                 onOpenCustomPlaylist = onOpenCustomPlaylist,
                 onCreatePlaylistClick = onCreatePlaylistClick,
+                onImportM3uClick = onImportM3uClick,
+                onExportPlaylistM3u = onExportPlaylistM3u,
                 onDeletePlaylist = onDeletePlaylist
             )
         }
@@ -206,6 +224,38 @@ fun PlaylistsTabScreen(
                 subtitle = stringResource(R.string.smart_playlist_most_played_subtitle, targetView.songs.size),
                 icon = Icons.Rounded.LocalFireDepartment,
                 iconColor = MaterialTheme.colorScheme.secondary,
+                songs = targetView.songs,
+                currentPlayingSongId = currentPlayingSongId,
+                isPlaying = isPlaying,
+                onBack = onBackToRoot,
+                onPlayAll = { onPlayAll(targetView.songs) },
+                onShuffleAll = { onShuffleAll(targetView.songs) },
+                onPlaySong = { song -> onPlaySong(song, targetView.songs) },
+                onTrackOptionsClick = onTrackOptionsClick
+            )
+        }
+        is PlaylistViewTarget.RecentlyPlayed -> {
+            PlaylistDetailView(
+                title = stringResource(R.string.smart_playlist_recently_played),
+                subtitle = stringResource(R.string.smart_playlist_recently_played_subtitle, targetView.songs.size),
+                icon = Icons.Rounded.History,
+                iconColor = MaterialTheme.colorScheme.primary,
+                songs = targetView.songs,
+                currentPlayingSongId = currentPlayingSongId,
+                isPlaying = isPlaying,
+                onBack = onBackToRoot,
+                onPlayAll = { onPlayAll(targetView.songs) },
+                onShuffleAll = { onShuffleAll(targetView.songs) },
+                onPlaySong = { song -> onPlaySong(song, targetView.songs) },
+                onTrackOptionsClick = onTrackOptionsClick
+            )
+        }
+        is PlaylistViewTarget.NeverPlayed -> {
+            PlaylistDetailView(
+                title = stringResource(R.string.smart_playlist_never_played),
+                subtitle = stringResource(R.string.smart_playlist_never_played_subtitle, targetView.songs.size),
+                icon = Icons.Rounded.NewReleases,
+                iconColor = MaterialTheme.colorScheme.tertiary,
                 songs = targetView.songs,
                 currentPlayingSongId = currentPlayingSongId,
                 isPlaying = isPlaying,
@@ -340,15 +390,21 @@ private fun PlaylistsRootView(
     favoritesCount: Int,
     recentlyAddedCount: Int,
     mostPlayedCount: Int,
+    recentlyPlayedCount: Int = 0,
+    neverPlayedCount: Int = 0,
     automixSets: Map<AutomixVibe, List<Song>> = emptyMap(),
     generatingAutomixVibes: Set<AutomixVibe> = emptySet(),
     onOpenFavorites: () -> Unit,
     onOpenRecentlyAdded: () -> Unit,
     onOpenMostPlayed: () -> Unit,
+    onOpenRecentlyPlayed: () -> Unit = {},
+    onOpenNeverPlayed: () -> Unit = {},
     onOpenAutomixSet: (AutomixVibe) -> Unit = {},
     onPlayAutomixSet: (AutomixVibe) -> Unit = {},
     onOpenCustomPlaylist: (Playlist) -> Unit,
     onCreatePlaylistClick: () -> Unit,
+    onImportM3uClick: () -> Unit = {},
+    onExportPlaylistM3u: (Playlist) -> Unit = {},
     onDeletePlaylist: (Playlist) -> Unit
 ) {
     LazyColumn(
@@ -396,6 +452,28 @@ private fun PlaylistsRootView(
                 iconColor = MaterialTheme.colorScheme.secondary,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
                 onClick = onOpenMostPlayed
+            )
+        }
+
+        item {
+            SmartPlaylistCard(
+                title = stringResource(R.string.smart_playlist_recently_played),
+                subtitle = stringResource(R.string.smart_playlist_recently_played_count, recentlyPlayedCount),
+                icon = Icons.Rounded.History,
+                iconColor = MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                onClick = onOpenRecentlyPlayed
+            )
+        }
+
+        item {
+            SmartPlaylistCard(
+                title = stringResource(R.string.smart_playlist_never_played),
+                subtitle = stringResource(R.string.smart_playlist_never_played_count, neverPlayedCount),
+                icon = Icons.Rounded.NewReleases,
+                iconColor = MaterialTheme.colorScheme.tertiary,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                onClick = onOpenNeverPlayed
             )
         }
 
@@ -450,18 +528,27 @@ private fun PlaylistsRootView(
                     color = MaterialTheme.colorScheme.primary
                 )
 
-                FilledTonalButton(
-                    onClick = onCreatePlaylistClick,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.action_create))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(onClick = onImportM3uClick) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = stringResource(R.string.playlist_import_m3u),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onCreatePlaylistClick,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_create))
+                    }
                 }
             }
         }
@@ -569,6 +656,19 @@ private fun PlaylistsRootView(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.playlist_export_m3u)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FileUpload,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onExportPlaylistM3u(playlist)
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.playlist_delete)) },
                                     leadingIcon = {

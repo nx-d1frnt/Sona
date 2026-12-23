@@ -25,6 +25,7 @@ data class PlayerState(
     val smartQueueUpdatedAtMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val preservePitch: Boolean = true,
+    val sleepTimer: SleepTimerState = SleepTimerState(),
     val automix: AutomixTransitionState = AutomixTransitionState()
 )
 
@@ -84,6 +85,14 @@ class MusicPlayerManager(private val context: Context) {
     fun setPlaybackSpeed(speed: Float) = engine.setPlaybackSpeed(speed)
 
     fun setPreservePitch(preserve: Boolean) = engine.setPreservePitch(preserve)
+
+    val audioSessionId: Int get() = engine.audioSessionId
+
+    fun startSleepTimer(durationMinutes: Int) = engine.startSleepTimer(durationMinutes)
+
+    fun setSleepTimerStopAfterTrack(enabled: Boolean) = engine.setSleepTimerStopAfterTrack(enabled)
+
+    fun cancelSleepTimer() = engine.cancelSleepTimer()
 
     fun seekTo(positionMs: Long) = engine.seekTo(positionMs)
 

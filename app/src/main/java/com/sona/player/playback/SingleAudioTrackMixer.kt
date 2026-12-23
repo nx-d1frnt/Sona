@@ -30,6 +30,7 @@ class SingleAudioTrackMixer(
     }
 
     interface AudioOutput {
+        val audioSessionId: Int get() = 0
         fun play()
         fun pause()
         fun write(samples: ShortArray, offsetInShorts: Int, sizeInShorts: Int): Int
@@ -67,6 +68,9 @@ class SingleAudioTrackMixer(
 
         private val timestamp = AudioTimestamp()
         private var writtenFrames = 0L
+
+        override val audioSessionId: Int
+            get() = if (track.state == AudioTrack.STATE_INITIALIZED) track.audioSessionId else 0
 
         override fun play() {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING && track.state == AudioTrack.STATE_INITIALIZED) {
@@ -241,6 +245,9 @@ class SingleAudioTrackMixer(
 
     @Volatile
     private var activeOutput: AudioOutput? = null
+
+    val audioSessionId: Int
+        get() = activeOutput?.audioSessionId ?: 0
 
     private var mixerThread: Thread? = null
 

@@ -139,6 +139,11 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
 
     // Shared single-AudioTrack mixer summing both decks sample-accurately
     private val audioMixer = SingleAudioTrackMixer()
+    val audioSessionId: Int get() = audioMixer.audioSessionId
+
+    private var sleepTimerJob: Job? = null
+    private var sleepTimerStopAfterTrack: Boolean = false
+    private var sleepTimerEndRealtimeMs: Long = 0L
     private val channelA = audioMixer.createChannel("A")
     private val channelB = audioMixer.createChannel("B")
 
@@ -463,6 +468,18 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
                     return // Handled by crossfade engine
                 }
 
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && sleepTimerStopAfterTrack) {
+                    cancelSleepTimer()
+                    pauseInternal()
+                    deck.seekTo(0L)
+                    _playerState.value = _playerState.value.copy(
+                        currentSong = playlist.getOrNull(deck.currentMediaItemIndex),
+                        currentIndex = deck.currentMediaItemIndex,
+                        currentPositionMs = 0L
+                    )
+                    return
+                }
+
                 cancelTempoGlide()
                 listeningGuard.enter(deck.currentPosition)
                 val currentIdx = deck.currentMediaItemIndex
@@ -504,6 +521,11 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (deck !== activeDeck) return
                 if (playbackState == Player.STATE_ENDED && deck.playWhenReady && crossfadeJob?.isActive != true) {
+                    if (sleepTimerStopAfterTrack) {
+                        cancelSleepTimer()
+                        pauseInternal()
+                        return
+                    }
                     scope.launch {
                         if (deck === activeDeck && deck.playbackState == Player.STATE_ENDED &&
                             deck.playWhenReady && crossfadeJob?.isActive != true) advanceAfterEnd()
@@ -841,6 +863,59 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         }
         _playerState.value = _playerState.value.copy(preservePitch = preserve)
         persistPlaybackState(force = true)
+    }
+
+    fun startSleepTimer(durationMinutes: Int) {
+        if (durationMinutes <= 0) {
+            cancelSleepTimer()
+            return
+        }
+        sleepTimerJob?.cancel()
+        sleepTimerStopAfterTrack = false
+        val durationMs = durationMinutes * 60_000L
+        sleepTimerEndRealtimeMs = android.os.SystemClock.elapsedRealtime() + durationMs
+        _playerState.value = _playerState.value.copy(
+            sleepTimer = SleepTimerState(remainingMs = durationMs, stopAfterCurrentTrack = false)
+        )
+        sleepTimerJob = scope.launch {
+            while (isActive) {
+                val remaining = sleepTimerEndRealtimeMs - android.os.SystemClock.elapsedRealtime()
+                if (remaining <= 0L) {
+                    cancelSleepTimer()
+                    pauseInternal()
+                    break
+                }
+                _playerState.value = _playerState.value.copy(
+                    sleepTimer = SleepTimerState(remainingMs = remaining, stopAfterCurrentTrack = false)
+                )
+                delay(minOf(1000L, remaining))
+            }
+        }
+    }
+
+    fun setSleepTimerStopAfterTrack(enabled: Boolean) {
+        if (enabled) {
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+            sleepTimerEndRealtimeMs = 0L
+        }
+        sleepTimerStopAfterTrack = enabled
+        _playerState.value = _playerState.value.copy(
+            sleepTimer = SleepTimerState(
+                remainingMs = if (enabled) null else _playerState.value.sleepTimer.remainingMs,
+                stopAfterCurrentTrack = enabled
+            )
+        )
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerStopAfterTrack = false
+        sleepTimerEndRealtimeMs = 0L
+        if (_playerState.value.sleepTimer.isActive) {
+            _playerState.value = _playerState.value.copy(sleepTimer = SleepTimerState())
+        }
     }
 
     private fun play() {
@@ -1725,6 +1800,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val state = _playerState.value
         val fadeSec = standardCrossfadeSeconds
         if (fadeSec <= 0 || state.automix.isEnabled || !state.isPlaying || crossfadeJob?.isActive == true) return
+        if (sleepTimerStopAfterTrack) return
         if (activeDeck.repeatMode == Player.REPEAT_MODE_ONE) return
         if (System.currentTimeMillis() - lastManualSeekTimeMs < 2500L) return
 
@@ -1771,6 +1847,7 @@ class AutomixPlaybackEngine private constructor(private val context: Context) {
         val state = _playerState.value
         val automix = state.automix
         if (!automix.isEnabled || !state.isPlaying || crossfadeJob?.isActive == true) return
+        if (sleepTimerStopAfterTrack) return
         if (activeDeck.repeatMode == Player.REPEAT_MODE_ONE) return
 
         // Give the user a 2.5s grace period after a manual seek before triggering Automix

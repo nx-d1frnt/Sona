@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,6 +50,7 @@ import com.sona.player.R
 import com.sona.player.data.model.Song
 import com.sona.player.data.repository.UserSettings
 import java.io.File
+import kotlin.math.roundToInt
 
 data class ScannedFolder(
     val path: String,
@@ -62,6 +64,7 @@ fun LibrarySettingsSubPage(
     settings: UserSettings,
     allSongs: List<Song>,
     onToggleFolderBlacklist: (String, Boolean) -> Unit,
+    onUpdateMinTrackDurationSeconds: (Int) -> Unit = {},
     onUpdateArtistSeparators: (List<String>) -> Unit,
     onUpdateFetchOnlineLyrics: (Boolean) -> Unit = {},
     onUpdateLyricsWifiOnly: (Boolean) -> Unit = {}
@@ -117,6 +120,26 @@ fun LibrarySettingsSubPage(
                     position = ConnectedPosition.Bottom
                 )
             }
+        }
+
+        // Blacklist Folders Group
+        ExpressiveSettingsGroup(title = stringResource(R.string.settings_library_filter_group)) {
+            val minDur = settings.minTrackDurationSeconds
+            ExpressiveSliderItem(
+                title = stringResource(R.string.settings_library_min_duration_title),
+                subtitle = stringResource(R.string.settings_library_min_duration_desc),
+                icon = Icons.Rounded.Timer,
+                value = minDur.toFloat(),
+                valueRange = 0f..120f,
+                steps = 23,
+                valueLabel = if (minDur == 0) {
+                    stringResource(R.string.settings_audio_off)
+                } else {
+                    "${minDur}s"
+                },
+                onValueChange = { onUpdateMinTrackDurationSeconds(((it / 5f).roundToInt() * 5).coerceIn(0, 120)) },
+                position = ConnectedPosition.Single
+            )
         }
 
         // Blacklist Folders Group

@@ -87,6 +87,7 @@ data class UserSettings(
 
     // Library settings
     val blacklistedFolders: Set<String> = emptySet(),
+    val minTrackDurationSeconds: Int = 10,
     val artistSeparators: List<String> = listOf(", ", " & ", " feat. ", " ft. ", " / ", "; "),
 
     // Audio & Playback settings
@@ -162,6 +163,7 @@ class SettingsRepository(private val context: Context) {
         val AUTO_ANALYZE_ON_CHARGING_IDLE = booleanPreferencesKey("automix_auto_analyze_charging_idle")
 
         val BLACKLISTED_FOLDERS = stringSetPreferencesKey("library_blacklisted_folders")
+        val MIN_TRACK_DURATION_SECONDS = intPreferencesKey("library_min_track_duration_seconds")
         val ARTIST_SEPARATORS = stringPreferencesKey("library_artist_separators")
 
         val GAPLESS_PLAYBACK = booleanPreferencesKey("audio_gapless_playback")
@@ -254,6 +256,7 @@ class SettingsRepository(private val context: Context) {
                 showTransitionBadges = prefs[PreferencesKeys.SHOW_TRANSITION_BADGES] ?: true,
                 autoAnalyzeOnChargingIdle = prefs[PreferencesKeys.AUTO_ANALYZE_ON_CHARGING_IDLE] ?: false,
                 blacklistedFolders = prefs[PreferencesKeys.BLACKLISTED_FOLDERS] ?: emptySet(),
+                minTrackDurationSeconds = (prefs[PreferencesKeys.MIN_TRACK_DURATION_SECONDS] ?: 10).coerceIn(0, 300),
                 artistSeparators = separators,
                 gaplessPlayback = prefs[PreferencesKeys.GAPLESS_PLAYBACK] ?: true,
                 audioFocusDucking = prefs[PreferencesKeys.AUDIO_FOCUS_DUCKING] ?: true,
@@ -457,6 +460,14 @@ class SettingsRepository(private val context: Context) {
                     current.remove(folderPath)
                 }
                 prefs[PreferencesKeys.BLACKLISTED_FOLDERS] = current
+            }
+        }
+    }
+
+    fun updateMinTrackDurationSeconds(seconds: Int) {
+        scope.launch {
+            context.dataStore.edit { prefs ->
+                prefs[PreferencesKeys.MIN_TRACK_DURATION_SECONDS] = seconds.coerceIn(0, 300)
             }
         }
     }

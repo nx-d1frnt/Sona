@@ -30,6 +30,9 @@ class UserLibraryRepository(private val context: Context) {
     private val _playStats = MutableStateFlow<Map<Long, Int>>(emptyMap())
     val playStats: StateFlow<Map<Long, Int>> = _playStats.asStateFlow()
 
+    private val _recentlyPlayedIds = MutableStateFlow<List<Long>>(emptyList())
+    val recentlyPlayedIds: StateFlow<List<Long>> = _recentlyPlayedIds.asStateFlow()
+
     init {
         refreshAll()
     }
@@ -39,9 +42,11 @@ class UserLibraryRepository(private val context: Context) {
             val favs = dbHelper.getFavoriteSongIds()
             val lists = dbHelper.getAllPlaylists()
             val stats = dbHelper.getPlayStats()
+            val recent = dbHelper.getRecentlyPlayedOrderedSongIds()
             _favorites.value = favs
             _playlists.value = lists
             _playStats.value = stats
+            _recentlyPlayedIds.value = recent
         }
     }
 
@@ -151,6 +156,7 @@ class UserLibraryRepository(private val context: Context) {
     suspend fun recordPlay(songId: Long) = withContext(Dispatchers.IO) {
         dbHelper.recordPlay(songId)
         _playStats.value = dbHelper.getPlayStats()
+        _recentlyPlayedIds.value = dbHelper.getRecentlyPlayedOrderedSongIds()
     }
 
     suspend fun getTopPlayedSongIds(limit: Int = 50): List<Long> = withContext(Dispatchers.IO) {

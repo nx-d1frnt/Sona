@@ -46,6 +46,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -270,6 +272,9 @@ fun NowPlayingScreen(
     onPlaybackSpeedChange: (Float) -> Unit = {},
     preservePitch: Boolean = true,
     onPreservePitchChange: (Boolean) -> Unit = {},
+    sleepTimerState: com.sona.player.playback.SleepTimerState = com.sona.player.playback.SleepTimerState(),
+    onSleepTimerClick: () -> Unit = {},
+    onSystemEqualizerClick: () -> Unit = {},
     queue: List<Song> = emptyList(),
     currentIndex: Int = 0,
     automixState: AutomixTransitionState = AutomixTransitionState(),
@@ -714,6 +719,9 @@ fun NowPlayingScreen(
                         repeatMode = repeatMode,
                         playbackSpeed = playbackSpeed,
                         preservePitch = preservePitch,
+                        sleepTimerState = sleepTimerState,
+                        onSleepTimerClick = onSleepTimerClick,
+                        onSystemEqualizerClick = onSystemEqualizerClick,
                         smartQueueUpdatedAtMs = smartQueueUpdatedAtMs,
                         isQueueSheetOpen = isQueueSheetOpen,
                         onToggleQueueSheet = { isQueueSheetOpen = !isQueueSheetOpen },
@@ -1301,6 +1309,9 @@ private fun NowPlayingBottomControlsRow(
     repeatMode: Int,
     playbackSpeed: Float,
     preservePitch: Boolean,
+    sleepTimerState: com.sona.player.playback.SleepTimerState = com.sona.player.playback.SleepTimerState(),
+    onSleepTimerClick: () -> Unit = {},
+    onSystemEqualizerClick: () -> Unit = {},
     smartQueueUpdatedAtMs: Long,
     isQueueSheetOpen: Boolean,
     onToggleQueueSheet: () -> Unit,
@@ -1595,6 +1606,49 @@ private fun NowPlayingBottomControlsRow(
                     }
                 }
             )
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        // Sleep timer shortcut
+        val sleepActive = sleepTimerState.isActive
+        Surface(
+            shape = CircleShape,
+            color = if (sleepActive) palette.primaryContainer.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.12f),
+            modifier = Modifier.size(48.dp)
+        ) {
+            IconButton(
+                onClick = onSleepTimerClick,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bedtime,
+                    contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.sleep_timer_title),
+                    tint = if (sleepActive) palette.onPrimaryContainer else Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        // System equalizer shortcut
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.12f),
+            modifier = Modifier.size(48.dp)
+        ) {
+            IconButton(
+                onClick = onSystemEqualizerClick,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Equalizer,
+                    contentDescription = androidx.compose.ui.res.stringResource(com.sona.player.R.string.system_eq_title),
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(6.dp))
