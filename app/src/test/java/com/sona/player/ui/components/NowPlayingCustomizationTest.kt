@@ -46,4 +46,26 @@ class NowPlayingCustomizationTest {
         assertEquals(1.0f, computeCoverKenBurnsScale(Float.POSITIVE_INFINITY), 1e-4f)
         assertEquals(1.0f, computeCoverKenBurnsScale(Float.NEGATIVE_INFINITY), 1e-4f)
     }
+
+    @Test
+    fun predictCoverProgress_advancesWithSpeedAndClamps() {
+        assertEquals(0.21f, predictCoverProgress(0.2f, 1.0f, 100_000L, 1.0f), 1e-5f)
+        assertEquals(0.22f, predictCoverProgress(0.2f, 1.0f, 100_000L, 2.0f), 1e-5f)
+        assertEquals(1.0f, predictCoverProgress(0.95f, 10.0f, 100_000L, 1.0f), 1e-5f)
+        assertEquals(0.4f, predictCoverProgress(0.4f, 0.5f, 0L, 1.0f), 1e-5f)
+        assertEquals(0.4f, predictCoverProgress(0.4f, -1.0f, 100_000L, 1.0f), 1e-5f)
+        assertEquals(0.4f, predictCoverProgress(0.4f, Float.NaN, 100_000L, 1.0f), 1e-5f)
+        assertEquals(0.01f, predictCoverProgress(Float.NaN, 1.0f, 100_000L, 1.0f), 1e-5f)
+    }
+
+    @Test
+    fun stepSmoothCoverProgress_movesSmoothlySnapsAndHandlesInvalidInputs() {
+        val stepped = stepSmoothCoverProgress(0.2f, 0.5f, 0.016f, 8f)
+        assert(stepped > 0.2f && stepped < 0.5f) { "Expected stepped value in (0.2, 0.5), got $stepped" }
+        assertEquals(0.5f, stepSmoothCoverProgress(0.499995f, 0.5f, 0.016f, 8f), 1e-6f)
+        assertEquals(0.5f, stepSmoothCoverProgress(0.2f, 0.5f, 0f, 8f), 1e-6f)
+        assertEquals(0.5f, stepSmoothCoverProgress(Float.NaN, 0.5f, 0.016f, 8f), 1e-6f)
+        val towardZero = stepSmoothCoverProgress(0.2f, Float.NaN, 0.016f, 8f)
+        assert(towardZero > 0f && towardZero < 0.2f) { "Expected value moving toward 0, got $towardZero" }
+    }
 }

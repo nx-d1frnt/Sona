@@ -27,8 +27,10 @@ internal fun rememberAutomixProgressMotion(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
+            stiffness = Spring.StiffnessLow,
+            visibilityThreshold = 0.0001f
         ),
+        visibilityThreshold = 0.0001f,
         label = "AutomixDeckPosition"
     )
     return AutomixProgressMotion(

@@ -79,13 +79,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -133,7 +136,9 @@ import com.sona.player.ui.theme.ArtworkPalette
 import com.sona.player.ui.theme.LocalExpressiveAnimations
 import com.sona.player.ui.theme.SonaMotion
 import com.sona.player.ui.theme.rememberArtworkPalette
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.roundToInt
 
 internal fun computeCoverParallaxBias(progress: Float): Float {
@@ -152,6 +157,103 @@ internal fun computeCoverParallaxTranslationX(
 internal fun computeCoverKenBurnsScale(progress: Float): Float {
     if (!progress.isFinite()) return 1f
     return 1f + 0.16f * progress.coerceIn(0f, 1f)
+}
+
+internal fun predictCoverProgress(
+    anchorProgress: Float,
+    elapsedSec: Float,
+    durationMs: Long,
+    playbackSpeed: Float
+): Float {
+    val base = if (anchorProgress.isFinite()) anchorProgress.coerceIn(0f, 1f) else 0f
+    if (durationMs <= 0L || !elapsedSec.isFinite() || elapsedSec <= 0f || !playbackSpeed.isFinite()) {
+        return base
+    }
+    val speed = playbackSpeed.coerceIn(0.25f, 4f)
+    val durationSec = durationMs / 1000f
+    return (base + (elapsedSec * speed) / durationSec).coerceIn(0f, 1f)
+}
+
+internal fun stepSmoothCoverProgress(
+    current: Float,
+    target: Float,
+    dtSec: Float,
+    smoothingRate: Float
+): Float {
+    val clampedTarget = if (target.isFinite()) target.coerceIn(0f, 1f) else 0f
+    if (!current.isFinite() || !dtSec.isFinite() || dtSec <= 0f || !smoothingRate.isFinite() || smoothingRate <= 0f) {
+        return clampedTarget
+    }
+    val alpha = 1f - exp(-dtSec.coerceAtMost(0.1f) * smoothingRate)
+    val next = current + (clampedTarget - current) * alpha
+    return if (abs(clampedTarget - next) < 1e-5f) clampedTarget else next.coerceIn(0f, 1f)
+}
+
+@Composable
+private fun rememberSmoothCoverProgress(
+    enabled: Boolean,
+    rawProgress: Float,
+    isPlaying: Boolean,
+    durationMs: Long,
+    playbackSpeed: Float,
+    seekingProgress: Float
+): FloatState {
+    val displayed = remember { mutableFloatStateOf(rawProgress.coerceIn(0f, 1f)) }
+    val latestRawProgress by rememberUpdatedState(rawProgress)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
+    val latestSeekingProgress by rememberUpdatedState(seekingProgress)
+
+    // Key on rawProgress only while paused so 200ms playback ticks don't restart the frame loop.
+    LaunchedEffect(enabled, isPlaying, seekingProgress >= 0f, if (!isPlaying) rawProgress else 0f) {
+        if (!enabled) {
+            displayed.floatValue = latestRawProgress.coerceIn(0f, 1f)
+            return@LaunchedEffect
+        }
+        var lastRaw = Float.NaN
+        var anchorProgress = latestRawProgress.coerceIn(0f, 1f)
+        var anchorFrameNanos = 0L
+        var lastFrameNanos = 0L
+
+        while (true) {
+            var shouldBreak = false
+            withFrameNanos { frameNanos ->
+                val raw = latestRawProgress.coerceIn(0f, 1f)
+                if (raw != lastRaw || anchorFrameNanos == 0L) {
+                    lastRaw = raw
+                    anchorProgress = raw
+                    anchorFrameNanos = frameNanos
+                }
+                val dtSec = if (lastFrameNanos == 0L) 0f else (frameNanos - lastFrameNanos) / 1e9f
+                lastFrameNanos = frameNanos
+
+                val seeking = latestSeekingProgress
+                val target = when {
+                    seeking >= 0f -> seeking.coerceIn(0f, 1f)
+                    latestIsPlaying -> predictCoverProgress(
+                        anchorProgress = anchorProgress,
+                        elapsedSec = (frameNanos - anchorFrameNanos) / 1e9f,
+                        durationMs = latestDurationMs,
+                        playbackSpeed = latestPlaybackSpeed
+                    )
+                    else -> raw
+                }
+                val next = stepSmoothCoverProgress(
+                    current = displayed.floatValue,
+                    target = target,
+                    dtSec = dtSec,
+                    smoothingRate = if (seeking >= 0f) 18f else 8f
+                )
+                displayed.floatValue = next
+                if (!latestIsPlaying && seeking < 0f && next == target) {
+                    shouldBreak = true
+                }
+            }
+            if (shouldBreak) break
+        }
+    }
+    return displayed
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -227,6 +329,14 @@ fun NowPlayingScreen(
         primaryColor = palette.primaryAccent,
         isTransitioning = automixState.isTransitioning,
         targetSongId = targetTrack?.id
+    )
+    val coverProgressState = rememberSmoothCoverProgress(
+        enabled = coverLayout != PlayerCoverLayout.CARD && coverMotion != PlayerCoverMotion.STATIC && !isLyricsOpen,
+        rawProgress = rawProgress,
+        isPlaying = isPlaying,
+        durationMs = durationMs,
+        playbackSpeed = playbackSpeed * automixState.activeTempoRatio,
+        seekingProgress = isUserSeeking
     )
     val progress = if (isUserSeeking >= 0f) isUserSeeking else rawProgress
 
@@ -347,7 +457,7 @@ fun NowPlayingScreen(
             coverMotion = coverMotion,
             backdropStyle = backdropStyle,
             isLyricsOpen = isLyricsOpen,
-            coverProgress = { if (isUserSeeking >= 0f) isUserSeeking else progressMotion.progress.value },
+            coverProgress = { coverProgressState.floatValue },
             lyricsArtScale = lyricsArtScale,
             lyricsBlurRadius = lyricsBlurRadius,
             lyricsScrimAlpha = lyricsScrimAlpha
